@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1f4d36">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Roundwood Card">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}*,*::before,*::after{box-sizing:inherit}body{margin:0;font:14px system-ui,-apple-system,sans-serif}img{max-width:100%}</style>
+<title>Roundwood Card</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: one-column phone app; top bar with two roles (Driver / Forester); card detail opens as a full-screen sheet. */
+:root{
+  --bg:#eef1ec; --surface:#ffffff; --fg:#17201a; --muted:#5b665e; --line:#d3dad3;
+  --pine:#1f4d36; --pine-ink:#ffffff; --pink:#f4bfb0; --pink-edge:#d99a88; --card-ink:#1a1a1a;
+  --warn:#8a5a00; --warn-bg:#fff3d6; --ok:#1d6b3f;
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#111713; --surface:#1a221d; --fg:#e7ece8; --muted:#9aa69e; --line:#2c3730;
+  --pine:#4f9a72; --pine-ink:#0d140f; --warn:#f0c46a; --warn-bg:#2e2611; --ok:#6fcf97; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#111713; --surface:#1a221d; --fg:#e7ece8; --muted:#9aa69e; --line:#2c3730;
+  --pine:#4f9a72; --pine-ink:#0d140f; --warn:#f0c46a; --warn-bg:#2e2611; --ok:#6fcf97; color-scheme:dark}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:16px;line-height:1.45}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--pine)}
+.wrap{max-width:560px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--pine);color:var(--pine-ink)}
+header.top .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:12px}
+.brand{font-family:var(--display);font-size:1.45rem;letter-spacing:.02em;line-height:1}
+.brand small{display:block;font-family:var(--body);font-size:.72rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;opacity:.8;margin-top:3px}
+.roles{display:flex;background:rgba(0,0,0,.18);border-radius:999px;padding:3px}
+.roles button{border:0;background:transparent;color:inherit;font:600 .9rem var(--body);padding:7px 14px;border-radius:999px;cursor:pointer}
+.roles button[aria-pressed="true"]{background:var(--pine-ink);color:var(--pine)}
+main{padding-block:18px 48px;display:grid;gap:18px}
+h1{font-family:var(--display);font-size:1.9rem;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-family:var(--display);font-size:1.25rem;margin:0}
+p{margin:0}
+.lede{color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;font:600 1rem var(--body);padding:12px 16px;cursor:pointer;background:var(--pine);color:var(--pine-ink);min-height:48px}
+.btn.ghost{background:transparent;color:var(--fg);border:1.5px solid var(--line)}
+.btn.danger{background:transparent;color:#b3261e;border:1.5px solid currentColor}
+.btn:focus-visible,.roles button:focus-visible,input:focus-visible,textarea:focus-visible,.cardrow:focus-visible{outline:3px solid var(--pink-edge);outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>.btn{flex:1 1 140px}
+/* card list */
+.cards{display:grid;gap:12px}
+.cardrow{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;text-align:left;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;color:var(--fg);font:inherit}
+.swatch{width:46px;height:32px;border-radius:5px;background:var(--pink);border:1px solid var(--pink-edge);position:relative}
+.swatch::after{content:"";position:absolute;left:6px;right:14px;bottom:5px;height:10px;background:repeating-linear-gradient(90deg,#222 0 2px,transparent 2px 3px,#222 3px 4px,transparent 4px 6px)}
+.cardrow .meta{min-width:0}
+.cardrow .num{font-family:var(--mono);font-weight:600;font-size:1.05rem}
+.cardrow .ven{color:var(--muted);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev{color:var(--muted);font-size:1.4rem}
+.tag{display:inline-block;font-size:.68rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:4px;background:var(--warn-bg);color:var(--warn);vertical-align:2px;margin-left:6px;font-family:var(--body)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+.note{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:12px 14px;font-size:.92rem}
+.note b{display:block;margin-bottom:2px}
+.fitem{display:grid;gap:8px}
+.fdetail .confirm{margin-top:0}
+.fdetail .btn.ghost[data-act="del-no"]{color:var(--fg)}
+.foot{text-align:center;color:var(--muted);font-size:.8rem;letter-spacing:.04em;padding-block:8px 28px;border-top:1px solid var(--line)}
+.empty{text-align:center;color:var(--muted);padding:24px 8px}
+/* form */
+.field{display:grid;gap:4px}
+.field label{font-size:.78rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+input,textarea{font:500 1rem var(--body);padding:11px 12px;border-radius:9px;border:1.5px solid var(--line);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box}
+input.mono{font-family:var(--mono)}
+textarea{min-height:64px;resize:vertical}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:420px){.grid2{grid-template-columns:1fr}}
+.err{color:#b3261e;font-size:.85rem}
+.sr{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}
+.small{font-size:.88rem}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:360px){.pick{grid-template-columns:1fr}}
+.pickbtn{position:relative;overflow:hidden}
+.pickbtn input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px;z-index:2}
+.pickbtn:focus-within{outline:3px solid var(--pink-edge);outline-offset:2px}
+label.btn:focus-within{outline:3px solid var(--pink-edge)}
+#snap-result{display:grid;gap:10px}
+#snap-img{width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.95rem}
+.steps li{display:flex;gap:10px;align-items:flex-start}
+.steps .ic{flex:0 0 20px;height:20px;border-radius:50%;border:2px solid var(--line);box-sizing:border-box;margin-top:1px}
+.steps li[data-s="run"] .ic{border-color:var(--pine);border-right-color:transparent;animation:spin .8s linear infinite}
+.steps li[data-s="ok"] .ic{background:var(--ok);border-color:var(--ok)}
+.steps li[data-s="warn"] .ic{background:var(--warn);border-color:var(--warn)}
+.steps li[data-s="off"] .ic{border-style:dashed}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.steps li[data-s="run"] .ic{animation:none}}
+input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
+.field .why{font-size:.78rem;color:var(--warn)}
+.code{font-family:var(--mono);font-size:.82rem;word-break:break-all;background:var(--bg);border:1px dashed var(--line);border-radius:8px;padding:10px;user-select:all}
+/* the pink card */
+.pcard{background:var(--pink);color:var(--card-ink);border-radius:14px;border:1px solid var(--pink-edge);padding:14px 16px 12px;box-shadow:0 1px 0 rgba(0,0,0,.05),0 8px 24px rgba(80,30,20,.12);display:grid;gap:8px;font-family:Arial,Helvetica,sans-serif}
+.pcard .hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.pcard .co{font-weight:700;font-size:.82rem}
+.pcard .ttl{font-weight:800;font-size:1.15rem;letter-spacing:.01em}
+.pcard dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:.9rem}
+.pcard dt{white-space:nowrap}
+.pcard dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.pcard .bc{background:#fff;border-radius:6px;padding:8px 6px 4px;margin-top:4px}
+.pcard .bc svg{display:block;width:100%;height:64px}
+.pcard .bcnum{font-family:var(--mono);font-size:.8rem;text-align:center;letter-spacing:.12em;color:#111}
+/* scan sheet */
+.sheet{position:fixed;inset:0;z-index:20;background:#fff;color:#111;display:flex;flex-direction:column;overflow:auto;
+  padding:calc(env(safe-area-inset-top,0px) + 12px) max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 16px) max(16px,env(safe-area-inset-left,0px));color-scheme:light}
+.sheet .bar{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.sheet .x{border:0;background:#eee;color:#111;font:600 1rem var(--body);padding:10px 16px;border-radius:999px;cursor:pointer;min-height:44px}
+.sheet .status{font-size:.82rem;color:#555}
+.sheet .status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1d6b3f;margin-right:6px;vertical-align:1px}
+.scanzone{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding-block:18px;min-height:260px}
+.scanzone svg{width:100%;max-width:720px;height:auto;max-height:42vh}
+.scanzone .big{font-family:var(--mono);font-weight:600;font-size:clamp(1.4rem,7vw,2.4rem);letter-spacing:.14em}
+.scanzone .hint{font-size:.9rem;color:#555;text-align:center;max-width:34ch}
+.sheet .pcard{box-shadow:none}
+.sheet.rot .scanzone svg{max-height:none}
+.sheet .tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.sheet .tools .btn{flex:1 1 140px;background:#1f4d36;color:#fff}
+.sheet .tools .btn.ghost{background:#fff;color:#111;border-color:#ccc}
+.sheet .tools .btn.danger{background:#fff;color:#b3261e}
+.confirm{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fdecea;color:#7a1c16;border-radius:10px;padding:10px 12px;margin-top:10px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:#17201a;color:#fff;padding:10px 16px;border-radius:999px;font-weight:600;z-index:30;font-size:.92rem;max-width:90vw}
+@media (prefers-reduced-motion:no-preference){.sheet{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:.6}}}
+</style>
+</head>
+<body>
+
+<header class="top"><div class="wrap">
+  <div class="brand">Roundwood Card<small>Digital unloading card · prototype</small></div>
+  <div class="roles" role="group" aria-label="Who is using the app">
+    <button id="role-driver" aria-pressed="true">Driver</button>
+    <button id="role-forester" aria-pressed="false">Forester</button>
+  </div>
+</div></header>
+
+<div class="wrap">
+<!-- DRIVER -->
+<main id="driver">
+  <div>
+    <h1>My cards</h1>
+    <p class="lede">Tap a card at the scale house to show its barcode.</p>
+  </div>
+  <div class="cards" id="cardlist"></div>
+  <section class="panel" aria-labelledby="add-h">
+    <h2 id="add-h">Add a card from your forester</h2>
+    <p class="lede">Paste the card code your forester or landowner sent you by text or email.</p>
+    <div class="field"><label for="import-code">Card code</label>
+      <textarea id="import-code" placeholder="RWC1.…" spellcheck="false" autocapitalize="off"></textarea></div>
+    <p class="err" id="import-err" hidden></p>
+    <button class="btn" id="import-btn">Add card</button>
+  </section>
+  <div class="note"><b>Prototype notes</b>Cards are saved on this phone only, so they still open with no signal once added. Turn your screen brightness all the way up before you scan; a web page can keep the screen awake but cannot change brightness.</div>
+</main>
+
+<!-- FORESTER -->
+<main id="forester" hidden>
+  <div>
+    <h1>My tract cards</h1>
+    <p class="lede">The cards you have issued to drivers. Tap a card to send its code again or remove it when the tract is done.</p>
+  </div>
+  <div class="cards" id="fcardlist"></div>
+  <button class="btn" id="new-card" type="button">+ Add a card</button>
+  <div id="newflow" hidden style="display:grid;gap:18px">
+  <div class="row" style="align-items:center;justify-content:space-between"><h1 style="font-size:1.5rem">New card</h1><button class="btn ghost" type="button" id="new-cancel" style="flex:0 0 auto;min-height:40px;padding:8px 14px">Cancel</button></div>
+  <p class="lede">Take a picture of the pink Roundwood Purchase card for this tract. The app reads the barcode and the printed details into the form for you to check.</p>
+  <section class="panel snap" aria-labelledby="snap-h">
+    <h2 id="snap-h">1. Photograph the card</h2>
+    <button type="button" class="btn" id="photo-btn" aria-expanded="false" aria-controls="photo-pick">Take picture of card</button>
+    <div class="pick" id="photo-pick" hidden>
+      <div class="btn pickbtn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Open camera</span><input type="file" id="photo" accept="image/*" capture="environment" aria-label="Open camera"></div>
+      <div class="btn ghost pickbtn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg><span>Choose from photos</span><input type="file" id="photo-lib" accept="image/*" aria-label="Choose from photos"></div>
+    </div>
+    <p class="lede small">Lay the card flat in good light and fill the frame.</p>
+    <div id="snap-result" hidden>
+      <img id="snap-img" alt="Photo of the card">
+      <ul class="steps" aria-live="polite">
+        <li id="st-bc"><span class="ic"></span><span class="tx">Reading barcode</span></li>
+        <li id="st-ai"><span class="ic"></span><span class="tx">Reading printed details</span></li>
+      </ul>
+      <button type="button" class="btn ghost" id="snap-cancel" hidden>Stop reading</button>
+    </div>
+  </section>
+  <h2 style="margin-top:4px">2. Check the details</h2>
+  <form class="panel" id="issue" novalidate>
+    <div class="grid2">
+      <div class="field"><label for="f-contract">Contract #</label><input id="f-contract" class="mono" inputmode="numeric" autocomplete="off" required></div>
+      <div class="field"><label for="f-card">Card # (barcode)</label><input id="f-card" class="mono" autocapitalize="characters" autocomplete="off" required></div>
+      <div class="field"><label for="f-vendor">Vendor #</label><input id="f-vendor" class="mono" inputmode="numeric" autocomplete="off" required></div>
+      <div class="field"><label for="f-own">Ownership ID</label><input id="f-own" autocapitalize="characters" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="f-vname">Vendor name</label><input id="f-vname" autocapitalize="characters" autocomplete="off" required></div>
+    <div class="field"><label for="f-comments">Comments</label><textarea id="f-comments"></textarea></div>
+    <p class="err" id="issue-err" hidden></p>
+    <div><p class="field" style="margin-bottom:6px"><label>Preview</label></p><div id="preview"></div></div>
+    <div class="row">
+      <button class="btn" type="submit">Create card for driver</button>
+      <button class="btn ghost" type="button" id="fill-sample">Fill sample</button>
+    </div>
+  </form>
+  </div>
+</main>
+<footer class="foot">© 2026 MIYYA Software Systems</footer>
+</div>
+
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-label="Card for scanning">
+  <div class="bar">
+    <span class="status" id="wake-status"><span class="dot"></span>Saved on phone · works offline</span>
+    <button class="x" id="close-sheet">Done</button>
+  </div>
+  <div class="scanzone">
+    <div id="scan-bc" style="width:100%;display:flex;justify-content:center"></div>
+    <div class="big" id="scan-num"></div>
+    <p class="hint">Hold the phone flat under the scanner, 4 to 8 inches away. Brightness all the way up.</p>
+  </div>
+  <div id="sheet-card"></div>
+  <div class="tools">
+    <button class="btn ghost" id="full-btn">Full screen</button>
+    <button class="btn danger" id="del-btn">Remove card</button>
+  </div>
+  <div class="confirm" id="del-confirm" hidden>
+    <span style="flex:1 1 160px">Remove this card from this phone?</span>
+    <button class="btn danger" id="del-yes" style="min-height:40px;padding:8px 14px">Remove</button>
+    <button class="btn ghost" id="del-no" style="min-height:40px;padding:8px 14px;color:#111">Keep</button>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" async></script>
+<script>
+/* ---------- Code 128 (B with C for digit runs) ---------- */
+const C128=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function encode128(text){
+  const codes=[];let set=null,i=0;
+  const digitRun=k=>{let n=0;while(k+n<text.length&&/\d/.test(text[k+n]))n++;return n};
+  while(i<text.length){
+    const run=digitRun(i);
+    const useC=run>=4&&(run%2===0||run>=5);
+    if(useC){
+      const n=run-(run%2);
+      if(set===null){codes.push(105);set='C'}else if(set!=='C'){codes.push(99);set='C'}
+      for(let k=0;k<n;k+=2)codes.push(+text.substr(i+k,2));
+      i+=n;
+    }else{
+      const ch=text.charCodeAt(i);
+      if(ch<32||ch>126)throw new Error('Card # can only use letters, digits and common symbols.');
+      if(set===null){codes.push(104);set='B'}else if(set!=='B'){codes.push(100);set='B'}
+      codes.push(ch-32);i++;
+    }
+  }
+  let sum=codes[0];for(let k=1;k<codes.length;k++)sum+=codes[k]*k;
+  codes.push(sum%103,106);
+  return codes.map(c=>C128[c]).join('');
+}
+function barcodeSVG(text,{height=60}={}){
+  const pat=encode128(text);const quiet=10;let x=quiet,rects='';
+  for(let k=0;k<pat.length;k++){const w=+pat[k];if(k%2===0)rects+=`<rect x="${x}" y="0" width="${w}" height="${height}"/>`;x+=w}
+  const W=x+quiet;
+  return `<svg viewBox="0 0 ${W} ${height}" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="Barcode ${esc(text)}"><rect width="${W}" height="${height}" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+}
+/* ---------- storage ---------- */
+const KEY='rwcard.cards.v1';
+const SAMPLE={id:'sample',sample:true,contract:'050754',card:'M210335301',vendor:'3455308',vname:'POTLATCHDELTIC LAND AND LUMBER',own:'OSP',comments:'Potlatch 406068005 (22074)\nThree Notch'};
+let mem=null;
+function load(){if(mem)return mem;try{const r=localStorage.getItem(KEY);mem=r?JSON.parse(r):null}catch(e){}if(!Array.isArray(mem))mem=[SAMPLE];return mem}
+function save(list){mem=list;try{localStorage.setItem(KEY,JSON.stringify(list))}catch(e){}}
+/* ---------- share code ---------- */
+const FIELDS=['contract','card','vendor','vname','own','comments'];
+function toCode(c){const json=JSON.stringify(FIELDS.map(f=>c[f]||''));return 'RWC1.'+btoa(unescape(encodeURIComponent(json))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function fromCode(s){
+  s=(s||'').trim();const m=s.match(/RWC1\.([A-Za-z0-9_-]+)/);if(!m)throw new Error('That does not look like a card code. It should start with RWC1.');
+  let b=m[1].replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';
+  let arr;try{arr=JSON.parse(decodeURIComponent(escape(atob(b))))}catch(e){throw new Error('The code is incomplete. Ask your forester to send it again.')}
+  const c={};FIELDS.forEach((f,i)=>c[f]=String(arr[i]||''));if(!c.card)throw new Error('The code has no card number.');encode128(c.card);return c;
+}
+/* ---------- render ---------- */
+const $=id=>document.getElementById(id);
+function esc(s){return String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
+function cardHTML(c){
+  let bc='';try{bc=barcodeSVG(c.card)}catch(e){bc=`<p style="color:#b3261e;font-size:.85rem;margin:6px">${esc(e.message)}</p>`}
+  return `<div class="pcard"><div class="hd"><span class="co">Mill roundwood card</span><span class="ttl">ROUNDWOOD PURCHASE</span></div>
+  <dl><dt>Contract #:</dt><dd>${esc(c.contract)}</dd><dt>Card #:</dt><dd>${esc(c.card)}</dd><dt>Vendor #:</dt><dd>${esc(c.vendor)}</dd>
+  <dt>Vendor Name:</dt><dd>${esc(c.vname)}</dd><dt>Ownership ID:</dt><dd>${esc(c.own)}</dd><dt>Comments:</dt><dd style="white-space:pre-line">${esc(c.comments)}</dd></dl>
+  <div class="bc">${bc}<div class="bcnum">${esc(c.card)}</div></div></div>`;
+}
+function renderList(){
+  const list=load();const el=$('cardlist');
+  if(!list.length){el.innerHTML='<div class="empty">No cards yet. Paste a card code below to add one.</div>';return}
+  el.innerHTML=list.map(c=>`<button class="cardrow" data-id="${esc(c.id)}"><span class="swatch" aria-hidden="true"></span>
+   <span class="meta"><span class="num">${esc(c.card)}</span>${c.sample?'<span class="tag">Sample</span>':''}<span class="ven" style="display:block">${esc(c.vname||'')} · Contract ${esc(c.contract||'')}</span></span><span class="chev" aria-hidden="true">›</span></button>`).join('');
+  el.querySelectorAll('.cardrow').forEach(b=>b.onclick=()=>openSheet(b.dataset.id));
+}
+/* ---------- scan sheet ---------- */
+let wake=null,openId=null;
+async function keepAwake(){try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');$('wake-status').innerHTML='<span class="dot"></span>Screen kept on · works offline'}}catch(e){}}
+function openSheet(id){
+  const c=load().find(x=>x.id===id);if(!c)return;openId=id;
+  $('scan-bc').innerHTML=barcodeSVG(c.card,{height:70});$('scan-num').textContent=c.card;
+  $('sheet-card').innerHTML=cardHTML(c);$('del-confirm').hidden=true;$('sheet').hidden=false;keepAwake();$('close-sheet').focus();
+}
+function closeSheet(){$('sheet').hidden=true;openId=null;try{wake&&wake.release()}catch(e){}wake=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}
+$('close-sheet').onclick=closeSheet;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sheet').hidden)closeSheet()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('sheet').hidden)keepAwake()});
+$('full-btn').onclick=()=>{const el=$('sheet');(el.requestFullscreen?el.requestFullscreen():Promise.reject()).catch(()=>toast('Full screen is not available here'))};
+$('del-btn').onclick=()=>{$('del-confirm').hidden=false};
+$('del-no').onclick=()=>{$('del-confirm').hidden=true};
+$('del-yes').onclick=()=>{save(load().filter(c=>c.id!==openId));closeSheet();renderList();toast('Card removed')};
+/* ---------- import ---------- */
+function addCard(c){const list=load();const i=list.findIndex(x=>x.card===c.card&&!x.sample);const card={...c,id:'c'+Date.now().toString(36)};if(i>=0)list[i]=card;else list.unshift(card);save(list);renderList();return card}
+$('import-btn').onclick=()=>{const err=$('import-err');err.hidden=true;try{const c=fromCode($('import-code').value);addCard(c);$('import-code').value='';toast('Card '+c.card+' added');}catch(e){err.textContent=e.message;err.hidden=false}};
+/* ---------- forester ---------- */
+const F={contract:'f-contract',card:'f-card',vendor:'f-vendor',vname:'f-vname',own:'f-own',comments:'f-comments'};
+function formCard(){const c={};for(const k in F)c[k]=$(F[k]).value.trim();c.card=c.card.toUpperCase();return c}
+function renderPreview(){const c=formCard();$('preview').innerHTML=c.card||c.vname||c.contract?cardHTML(c):cardHTML({...SAMPLE,comments:'(fill in the form to see your card)'}).replace('class="pcard"','class="pcard" style="opacity:.55"')}
+Object.values(F).forEach(id=>$(id).addEventListener('input',renderPreview));
+$('fill-sample').onclick=()=>{for(const k in F)setField(k,SAMPLE[k],null);renderPreview()};
+/* ---------- photo capture ---------- */
+function step(id,state,text){const li=$(id);li.dataset.s=state;if(text)li.querySelector('.tx').textContent=text}
+function setField(k,v,flag){const el=$(F[k]);el.value=v;el.classList.toggle('check',!!flag);
+  let why=el.parentElement.querySelector('.why');if(flag){if(!why){why=document.createElement('span');why.className='why';el.parentElement.appendChild(why)}why.textContent=flag}else if(why)why.remove()}
+Object.values(F).forEach(id=>$(id).addEventListener('input',e=>{e.target.classList.remove('check');const w=e.target.parentElement.querySelector('.why');if(w)w.remove()}));
+function loadImage(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>res(img);img.onerror=()=>rej(new Error('That file could not be opened as a picture.'));img.src=URL.createObjectURL(file)})}
+function canvasFrom(img,maxW,rot){const s=Math.min(1,maxW/Math.max(img.naturalWidth,img.naturalHeight));const w=Math.round(img.naturalWidth*s),h=Math.round(img.naturalHeight*s);
+  const c=document.createElement('canvas');const g=c.getContext('2d');if(rot){c.width=h;c.height=w;g.translate(h,0);g.rotate(Math.PI/2)}else{c.width=w;c.height=h}g.drawImage(img,0,0,w,h);return c}
+let unsureBarcode=false;
+async function readBarcode(img){unsureBarcode=false;
+  if('BarcodeDetector' in window){try{const d=new BarcodeDetector({formats:['code_128']});const r=await d.detect(img);if(r[0])return r[0].rawValue}catch(e){}}
+  if(!window.ZXing)return null;
+  const hints=new Map();hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]);hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+  const reader=new ZXing.MultiFormatReader();reader.setHints(hints);
+  const votes={};
+  for(const [w,rot] of [[800,false],[1200,false],[2000,false],[1600,false],[1200,true]]){
+    try{const c=canvasFrom(img,w,rot);const src=new ZXing.HTMLCanvasElementLuminanceSource(c);const r=reader.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src)));if(r){const t=r.getText();votes[t]=(votes[t]||0)+1;if(votes[t]>=2)return t}}catch(e){}
+  }
+  const best=Object.keys(votes)[0];if(best){unsureBarcode=true;return best}
+  return null;
+}
+const AI_PROMPT=`This photo shows a pink plastic "Roundwood Purchase" card used by log trucks at a paper mill scale house. Read the printed text exactly as printed.
+Reply with only one JSON object with these string fields:
+{"is_card": true or false, "contract": "", "card": "", "vendor": "", "vname": "", "own": "", "comments": "", "unsure": []}
+- contract = value after "Contract #", card = value after "Card #" (letters and digits, no spaces), vendor = value after "Vendor #", vname = value after "Vendor Name", own = value after "OwnerShip ID", comments = everything after "Comments:" including any following lines above the barcode, joined with a newline.
+- Keep leading zeros. Use "" for anything missing or unreadable.
+- unsure = list of the field names above you could not read with confidence.
+- If the photo is not this kind of card, set is_card to false.`;
+let sampleFn=null,snapCtl=null;
+(async()=>{try{if(window.claude&&claude.use){sampleFn=await claude.use('sample');if(sampleFn){const l=await sampleFn.limits().catch(()=>null);if(!l||!l.images)sampleFn=null}}}catch(e){sampleFn=null}})();
+$('snap-cancel').onclick=()=>snapCtl&&snapCtl.abort();
+$('photo-btn').onclick=()=>{const p=$('photo-pick');p.hidden=!p.hidden;$('photo-btn').setAttribute('aria-expanded',!p.hidden)};
+async function onPhoto(e){$('photo-pick').hidden=true;$('photo-btn').setAttribute('aria-expanded','false');
+  const file=e.target.files&&e.target.files[0];e.target.value='';if(!file)return;
+  $('snap-result').hidden=false;$('issue-err').hidden=true;
+  let img;try{img=await loadImage(file)}catch(x){step('st-bc','warn',x.message);step('st-ai','off','Reading printed details');return}
+  $('snap-img').src=img.src;
+  for(const k in F)setField(k,'',null);
+  step('st-bc','run','Reading barcode…');step('st-ai','off','Reading printed details');
+  const bc=await readBarcode(img);
+  if(bc){setField('card',bc.toUpperCase(),unsureBarcode?'Barcode was hard to read, please check':null);step('st-bc','ok','Barcode read: '+bc)}
+  else step('st-bc','warn','Could not read the barcode. Type the Card # from under the bars.');
+  renderPreview();
+  if(!sampleFn){step('st-ai','off','Reading printed details is not available here. Type them in below.');if(!bc)setField('card','', 'Type the number printed under the barcode');return}
+  step('st-ai','run','Reading printed details… (can take up to a minute)');snapCtl=new AbortController();$('snap-cancel').hidden=false;
+  try{
+    const r=await sampleFn.json(AI_PROMPT,{images:file,signal:snapCtl.signal,modelTier:'default'});
+    if(!r||r.is_card===false){step('st-ai','warn','This does not look like a Roundwood Purchase card. Try another photo or type the details.');return}
+    const unsure=Array.isArray(r.unsure)?r.unsure.map(String):[];
+    for(const k of ['contract','vendor','vname','own','comments']){const v=String(r[k]||'').trim();setField(k,v,!v?'Not found on photo, please type it':unsure.includes(k)?'Hard to read, please check':null)}
+    const aiCard=String(r.card||'').replace(/\s/g,'').toUpperCase();
+    if(!bc&&aiCard)setField('card',aiCard,'Read from print, not barcode. Please check');
+    else if(bc&&aiCard&&aiCard!==bc.toUpperCase())setField('card',bc.toUpperCase(),'Printed number reads '+aiCard+'. Barcode value kept');
+    step('st-ai','ok','Details read. Check the highlighted boxes before creating the card.');
+  }catch(x){
+    const msg={cancelled:'Stopped. Type the details below.',not_granted:'Reading details needs your OK to use Claude. Type them in below.',rate_limited:'Too many reads right now. Try again in a minute or type them in.',image_rejected:'That picture could not be used. Try another photo.',invalid_json:'Could not make sense of the photo. Try a clearer picture.'}[x&&x.code]||'Could not read the details this time. Try again or type them in.';
+    if(x&&(x.code==='not_granted'||x.code==='images_unavailable'||x.code==='sampling_disabled'))sampleFn=null;
+    step('st-ai','warn',msg);
+  }finally{$('snap-cancel').hidden=true;snapCtl=null;renderPreview()}
+}
+$('photo').addEventListener('change',onPhoto);$('photo-lib').addEventListener('change',onPhoto);
+/* ---------- forester's issued cards ---------- */
+const FKEY='rwcard.issued.v1';let fmem=null,openF=null,confirmF=null;
+function fload(){if(fmem)return fmem;try{const r=localStorage.getItem(FKEY);fmem=r?JSON.parse(r):null}catch(e){}if(!Array.isArray(fmem))fmem=[{...SAMPLE,id:'fsample',issued:'2026-12-01'}];return fmem}
+function fsave(l){fmem=l;try{localStorage.setItem(FKEY,JSON.stringify(l))}catch(e){}}
+function renderF(){
+  const list=fload(),el=$('fcardlist');
+  if(!list.length){el.innerHTML='<div class="empty">No cards yet. Tap <b>Add a card</b> and take a picture of a pink card.</div>';return}
+  el.innerHTML=list.map(c=>{const open=c.id===openF;return `<div class="fitem">
+   <button class="cardrow" data-id="${esc(c.id)}" aria-expanded="${open}"><span class="swatch" aria-hidden="true"></span>
+   <span class="meta"><span class="num">${esc(c.card)}</span>${c.sample?'<span class="tag">Sample</span>':''}<span class="ven" style="display:block">${esc(c.vname||'')} · Contract ${esc(c.contract||'')}</span></span><span class="chev" aria-hidden="true">${open?'⌄':'›'}</span></button>
+   ${open?`<div class="panel fdetail">
+     ${cardHTML(c)}
+     <div class="field"><label>Card code to send the driver</label><div class="code">${esc(toCode(c))}</div></div>
+     <div class="row"><button class="btn" data-act="copy">Copy code</button><button class="btn ghost" data-act="self">Add to this phone</button></div>
+     ${c.id===confirmF?`<div class="confirm"><span style="flex:1 1 160px">Remove card ${esc(c.card)}? Drivers who already added it keep it on their phone.</span><button class="btn danger" data-act="del-yes" style="min-height:40px;padding:8px 14px">Remove</button><button class="btn ghost" data-act="del-no" style="min-height:40px;padding:8px 14px">Keep</button></div>`:`<button class="btn danger" data-act="del">Remove card</button>`}
+   </div>`:''}</div>`}).join('');
+  el.querySelectorAll('.cardrow').forEach(b=>b.onclick=()=>{openF=openF===b.dataset.id?null:b.dataset.id;confirmF=null;renderF()});
+  el.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{const c=fload().find(x=>x.id===openF);if(!c)return;const a=b.dataset.act;
+    if(a==='copy')copyCode(c,b.closest('.fdetail').querySelector('.code'));
+    else if(a==='self'){addCard(c);toast('Added to My cards on this phone')}
+    else if(a==='del'){confirmF=c.id;renderF()}
+    else if(a==='del-no'){confirmF=null;renderF()}
+    else if(a==='del-yes'){fsave(fload().filter(x=>x.id!==c.id));openF=confirmF=null;renderF();toast('Card '+c.card+' removed')}});
+}
+function copyCode(c,codeEl){const msg='Your Roundwood card '+c.card+'. Open the Roundwood Card app, tap Add a card, and paste this code:\n'+toCode(c);
+  navigator.clipboard.writeText(msg).then(()=>toast('Copied. Paste it into a text to the driver.'),()=>{const r=document.createRange();r.selectNodeContents(codeEl);const s=getSelection();s.removeAllRanges();s.addRange(r);toast('Code selected. Copy it from here.')})}
+function showNew(on){$('newflow').hidden=!on;$('new-card').hidden=on;$('fcardlist').hidden=on;
+  if(on){for(const k in F)setField(k,'',null);$('snap-result').hidden=true;$('issue-err').hidden=true;renderPreview();scrollTo(0,0)}}
+$('new-card').onclick=()=>showNew(true);$('new-cancel').onclick=()=>{snapCtl&&snapCtl.abort();showNew(false)};
+$('issue').addEventListener('submit',e=>{e.preventDefault();const err=$('issue-err');err.hidden=true;const c=formCard();
+  const miss=[['contract','Contract #'],['card','Card #'],['vendor','Vendor #'],['vname','Vendor name']].filter(([k])=>!c[k]).map(x=>x[1]);
+  try{if(miss.length)throw new Error('Fill in '+miss.join(', ')+'.');encode128(c.card)}catch(x){err.textContent=x.message;err.hidden=false;return}
+  const list=fload().filter(x=>x.card!==c.card);const card={...c,id:'f'+Date.now().toString(36),issued:new Date().toISOString().slice(0,10)};list.unshift(card);fsave(list);
+  openF=card.id;confirmF=null;showNew(false);renderF();toast('Card '+c.card+' added. Copy the code to send it.')});
+/* ---------- roles ---------- */
+function setRole(r){$('driver').hidden=r!=='driver';$('forester').hidden=r!=='forester';$('role-driver').setAttribute('aria-pressed',r==='driver');$('role-forester').setAttribute('aria-pressed',r==='forester');try{localStorage.setItem('rwcard.role',r)}catch(e){}scrollTo(0,0)}
+$('role-driver').onclick=()=>setRole('driver');$('role-forester').onclick=()=>setRole('forester');
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2600)}
+renderList();renderF();renderPreview();
+try{if(localStorage.getItem('rwcard.role')==='forester')setRole('forester')}catch(e){}
+</script>
+
+<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>
+</body>
+</html>
