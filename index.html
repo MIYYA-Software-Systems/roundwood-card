@@ -105,6 +105,12 @@ label.btn:focus-within{outline:3px solid var(--pink-edge)}
 .cam-x{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;font:600 1rem var(--body);padding:10px 18px;min-height:44px;cursor:pointer}
 .cam-shot{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.45);background-clip:padding-box;cursor:pointer}
 .cam-shot:active{transform:scale(.94)}
+.cam-status{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 116px);margin:0;background:rgba(0,0,0,.6);padding:8px 16px;border-radius:999px;font-weight:600;white-space:nowrap;font-size:.95rem}
+.cam-freeze{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}
+.cam .cam-shade,.cam .cam-tip,.cam .cam-bar,.cam .cam-status{z-index:2}
+.cam-frame.ready{outline-color:#6fcf97}.cam-frame.ready .cam-c{border-color:#6fcf97}
+.cam-frame.got{outline:4px solid #6fcf97}
+@media (prefers-reduced-motion:no-preference){.cam-frame.got{animation:pop .35s ease-out}@keyframes pop{from{transform:scale(1.04)}}}
 .cam-sp{width:84px}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.95rem}
 .steps li{display:flex;gap:10px;align-items:flex-start}
@@ -260,7 +266,9 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
 <div class="cam" id="cam" hidden role="dialog" aria-modal="true" aria-label="Take a picture of the card">
   <video id="cam-video" playsinline muted autoplay></video>
   <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span></div></div>
-  <p class="cam-tip">Fit the pink card inside the frame. Hold steady, avoid glare.</p>
+  <p class="cam-tip">Fit the pink card inside the frame. It takes the picture by itself.</p>
+  <p class="cam-status" id="cam-status" aria-live="polite">Starting camera…</p>
+  <img class="cam-freeze" id="cam-freeze" alt="" hidden>
   <div class="cam-bar">
     <button type="button" class="cam-x" id="cam-cancel">Cancel</button>
     <button type="button" class="cam-shot" id="cam-shot" aria-label="Take picture"></button>
@@ -485,21 +493,65 @@ function cropPink(img,guide,force){
   const out=document.createElement('canvas');const scale=Math.max(1,1800/cw);out.width=Math.round(cw*scale);out.height=Math.round(ch*scale);
   const og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(img,cx,cy,cw,ch,0,0,out.width,out.height);return out;
 }
-/* ---------- in-app camera with card outline ---------- */
-let camStream=null,useNativeCam=false;
+/* ---------- in-app camera with card outline, autofocus and auto-capture ---------- */
+let camStream=null,useNativeCam=false,camTimer=null,camBusy=false,camHist=[],camSharpMax=0;
 async function openCam(){
   try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
   catch(e){useNativeCam=true;toast('Camera view not available here. Tap Open camera again.');return}
-  const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;try{await v.play()}catch(e){}
+  const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;$('cam-freeze').hidden=true;$('cam-frame').className='cam-frame';camStatus('Starting camera…');
+  try{await v.play()}catch(e){}
+  camFocus();camHist=[];camSharpMax=0;camBusy=false;clearInterval(camTimer);camTimer=setInterval(camCheck,220);
 }
-function closeCam(){$('cam').hidden=true;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null}
-$('cam-cancel').onclick=closeCam;
-$('cam-shot').onclick=async()=>{const v=$('cam-video');if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
-  const vw=v.videoWidth,vh=v.videoHeight,r=v.getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect();
+function camStatus(t){$('cam-status').textContent=t}
+async function camFocus(point){const t=camStream&&camStream.getVideoTracks()[0];if(!t||!t.getCapabilities)return;
+  try{const c=t.getCapabilities(),adv={};
+    if(c.focusMode&&c.focusMode.includes('continuous'))adv.focusMode='continuous';else if(c.focusMode&&c.focusMode.includes('single-shot'))adv.focusMode='single-shot';
+    if(point&&c.pointsOfInterest!==undefined)adv.pointsOfInterest=[point];
+    if(c.exposureMode&&c.exposureMode.includes('continuous'))adv.exposureMode='continuous';
+    if(c.whiteBalanceMode&&c.whiteBalanceMode.includes('continuous'))adv.whiteBalanceMode='continuous';
+    if(Object.keys(adv).length)await t.applyConstraints({advanced:[adv]});
+  }catch(e){}}
+function closeCam(){clearInterval(camTimer);camTimer=null;$('cam').hidden=true;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null}
+function camGuide(){const v=$('cam-video'),vw=v.videoWidth,vh=v.videoHeight,r=v.getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect();
   const s=Math.max(r.width/vw,r.height/vh),ox=(r.width-vw*s)/2,oy=(r.height-vh*s)/2;
-  const guide={x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh};
-  const c=document.createElement('canvas');c.width=vw;c.height=vh;c.getContext('2d').drawImage(v,0,0);closeCam();
-  const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.95));if(blob)handlePhoto(new File([blob],'photo.jpg',{type:'image/jpeg'}),guide)};
+  return {x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh}}
+const camCan=document.createElement('canvas');
+function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWidth<200||v.readyState<2)return;
+  const g=camGuide(),vw=v.videoWidth,vh=v.videoHeight;
+  // look at the frame plus a 14% ring around it
+  const m=0.14,rx=Math.max(0,(g.x-g.w*m)*vw),ry=Math.max(0,(g.y-g.h*m)*vh),rw=Math.min(vw-rx,g.w*(1+2*m)*vw),rh=Math.min(vh-ry,g.h*(1+2*m)*vh);
+  const W=200,H=Math.round(W*rh/rw);camCan.width=W;camCan.height=H;const cx=camCan.getContext('2d',{willReadFrequently:true});cx.drawImage(v,rx,ry,rw,rh,0,0,W,H);
+  const d=cx.getImageData(0,0,W,H).data;
+  const fx0=(g.x*vw-rx)/rw*W,fy0=(g.y*vh-ry)/rh*H,fx1=fx0+g.w*vw/rw*W,fy1=fy0+g.h*vh/rh*H;
+  let inP=0,inN=0,outP=0,outN=0,sx0=W,sx1=0,sy0=H,sy1=0,sharp=0,sn=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],gg=d[i+1],b=d[i+2];const pink=r>110&&r-gg>22&&r-b>8&&gg<235;
+    const inside=x>=fx0&&x<fx1&&y>=fy0&&y<fy1;
+    if(inside){inN++;if(pink){inP++;if(x<sx0)sx0=x;if(x>sx1)sx1=x;if(y<sy0)sy0=y;if(y>sy1)sy1=y}
+      if(x>0&&y>0){const l=0.3*r+0.59*gg+0.11*b,j=i-4,k=i-W*4;const lx=0.3*d[j]+0.59*d[j+1]+0.11*d[j+2],ly=0.3*d[k]+0.59*d[k+1]+0.11*d[k+2];sharp+=Math.abs(l-lx)+Math.abs(l-ly);sn++}}
+    else{outN++;if(pink)outP++}}
+  const fill=inP/Math.max(1,inN),spill=outP/Math.max(1,outN);sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.995,sharp);
+  const fr=$('cam-frame');
+  if(fill<0.35){fr.classList.remove('ready');camHist=[];camStatus(fill<0.08?'Point the camera at the pink card':'Move closer to the card');return}
+  if(spill>0.45){fr.classList.remove('ready');camHist=[];camStatus('Move back a little');return}
+  if(fill<0.55){fr.classList.remove('ready');camHist=[];camStatus('Move a little closer');return}
+  const box=[sx0,sy0,sx1,sy1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
+  fr.classList.add('ready');
+  if(camHist.length<4){camStatus('Hold steady…');return}
+  const a=camHist[0].box,moved=Math.max(...box.map((v2,i)=>Math.abs(v2-a[i])));
+  if(moved>W*0.03){camHist=camHist.slice(-1);camStatus('Hold steady…');return}
+  if(sharp<camSharpMax*0.8||sharp<8){camStatus('Focusing…');if(camHist.length===4)camFocus({x:g.x+g.w/2,y:g.y+g.h/2});return}
+  camCapture(true);
+}
+async function camCapture(auto){const v=$('cam-video');if(camBusy)return;if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
+  camBusy=true;clearInterval(camTimer);const guide=camGuide();
+  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+  const fz=$('cam-freeze');fz.src=c.toDataURL('image/jpeg',0.8);fz.hidden=false;$('cam-frame').className='cam-frame got';camStatus(auto?'Got it! Card captured':'Picture taken');
+  const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.95));
+  await new Promise(r=>setTimeout(r,650));closeCam();
+  if(blob)handlePhoto(new File([blob],'photo.jpg',{type:'image/jpeg'}),guide)}
+$('cam-cancel').onclick=closeCam;
+$('cam-shot').onclick=()=>camCapture(false);
+$('cam-video').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();camFocus({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height})});
 $('photo').addEventListener('click',e=>{if(useNativeCam||!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)||!window.isSecureContext)return;e.preventDefault();openCam()});
 $('photo').addEventListener('change',onPhoto);$('photo-lib').addEventListener('change',onPhoto);
 /* ---------- forester's issued cards ---------- */
