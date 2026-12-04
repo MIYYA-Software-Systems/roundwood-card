@@ -237,6 +237,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="vendor/tesseract/tesseract.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" async></script>
 <script>
 /* ---------- Code 128 (B with C for digit runs) ---------- */
@@ -354,6 +355,39 @@ Reply with only one JSON object with these string fields:
 - Keep leading zeros. Use "" for anything missing or unreadable.
 - unsure = list of the field names above you could not read with confidence.
 - If the photo is not this kind of card, set is_card to false.`;
+/* ---------- on-phone text reading (website version) ---------- */
+let ocrWorker=null;
+async function getOcr(){if(!ocrWorker){ocrWorker=await Tesseract.createWorker('eng',1,{workerPath:'vendor/tesseract/worker.min.js',corePath:'vendor/tesseract/core',langPath:'vendor/tesseract/lang',
+  logger:m=>{if(m.status==='recognizing text')step('st-ai','run','Reading printed details… '+Math.round(m.progress*100)+'%');else if(/load/.test(m.status||''))step('st-ai','run','Getting text reader ready…')}})}return ocrWorker}
+function ocrCanvas(img){const c=canvasFrom(img,2000,false),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height),a=d.data;
+  for(let i=0;i<a.length;i+=4){let y=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];y=Math.max(0,Math.min(255,(y-60)*1.6));a[i]=a[i+1]=a[i+2]=y}g.putImageData(d,0,0);return c}
+function parseCard(text){
+  const lines=text.split(/\n/).map(l=>l.replace(/[|‘’`]/g,' ').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(]+/,'')).filter(Boolean);
+  const wordy=l=>{const t=l.replace(/\s/g,'');const w=(l.match(/[A-Za-z0-9()]{3,}/g)||[]).join('');return t.length>0&&w.length/t.length>=0.6};
+  const out={contract:'',card:'',vendor:'',vname:'',own:'',comments:''};
+  const pats=[['vname',/^vend[o0]r\s*nam[e3]\s*[:;.]?\s*(.*)$/i],['vendor',/^vend[o0]r\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/^c[o0]ntract\s*[#H*]?\s*[:;.]?\s*(.*)$/i],
+    ['card',/^card\s*[#H*]?\s*[:;.]?\s*(.*)$/i],['own',/^[o0]wner\s*ship\s*[i1l]d\s*[:;.]?\s*(.*)$/i],['comments',/^c[o0]mm?ents?\s*[:;.]?\s*(.*)$/i]];
+  let inComments=false;const extra=[];
+  for(const l of lines){let hit=false;
+    for(const [k,re] of pats){const m=l.match(re);if(m){out[k]=m[1].trim();hit=true;inComments=k==='comments';break}}
+    if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l))extra.push(l);else inComments=false}}
+  if(extra.length)out.comments=(out.comments+'\n'+extra.join('\n')).trim();
+  const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
+  out.contract=digits(out.contract);out.vendor=digits(out.vendor);
+  out.card=(out.card.split(' ')[0]||'').toUpperCase();out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
+  return out;
+}
+async function ocrDetails(img,bc){
+  step('st-ai','run','Getting text reader ready… (first time takes a moment)');
+  try{const w=await getOcr();const {data}=await w.recognize(ocrCanvas(img));const r=parseCard(data.text||'');
+    const found=['contract','vendor','vname','own','comments'].filter(k=>r[k]);
+    if(!found.length){step('st-ai','warn','Could not read the printed details. Try a closer, sharper photo, or type them in.');return}
+    for(const k of ['contract','vendor','vname','own','comments'])setField(k,r[k],r[k]?'Read from photo, please check':'Not found on photo, please type it');
+    if(!bc&&r.card)setField('card',r.card,'Read from print, not barcode. Please check');
+    step('st-ai','ok','Details read. Check the highlighted boxes before creating the card.');
+  }catch(x){step('st-ai','warn','The text reader could not start. Type the details in below.')}
+  finally{renderPreview()}
+}
 let sampleFn=null,snapCtl=null;
 (async()=>{try{if(window.claude&&claude.use){sampleFn=await claude.use('sample');if(sampleFn){const l=await sampleFn.limits().catch(()=>null);if(!l||!l.images)sampleFn=null}}}catch(e){sampleFn=null}})();
 $('snap-cancel').onclick=()=>snapCtl&&snapCtl.abort();
@@ -369,6 +403,7 @@ async function onPhoto(e){$('photo-pick').hidden=true;$('photo-btn').setAttribut
   if(bc){setField('card',bc.toUpperCase(),unsureBarcode?'Barcode was hard to read, please check':null);step('st-bc','ok','Barcode read: '+bc)}
   else step('st-bc','warn','Could not read the barcode. Type the Card # from under the bars.');
   renderPreview();
+  if(!sampleFn&&window.Tesseract){await ocrDetails(img,bc);return}
   if(!sampleFn){step('st-ai','off','Reading printed details is not available here. Type them in below.');if(!bc)setField('card','', 'Type the number printed under the barcode');return}
   step('st-ai','run','Reading printed details… (can take up to a minute)');snapCtl=new AbortController();$('snap-cancel').hidden=false;
   try{
