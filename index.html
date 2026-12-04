@@ -106,10 +106,11 @@ label.btn:focus-within{outline:3px solid var(--pink-edge)}
 .cam-shot{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.45);background-clip:padding-box;cursor:pointer}
 .cam-shot:active{transform:scale(.94)}
 .cam-status{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 116px);margin:0;background:rgba(0,0,0,.6);padding:8px 16px;border-radius:999px;font-weight:600;white-space:nowrap;font-size:.95rem}
+.cam-box{position:absolute;z-index:2;border:3px solid #6fcf97;border-radius:10px;pointer-events:none;transition:all .18s linear;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
 .cam-freeze{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}
 .cam .cam-shade,.cam .cam-tip,.cam .cam-bar,.cam .cam-status{z-index:2}
 .cam-frame.ready{outline-color:#6fcf97}.cam-frame.ready .cam-c{border-color:#6fcf97}
-.cam-frame.got{outline:4px solid #6fcf97}
+.cam-frame.got{outline:4px solid #6fcf97}.cam-frame.fitted{box-shadow:0 0 0 100vmax rgba(0,0,0,.88)}
 .cam-fit{position:absolute;inset:0;width:100%;height:100%;border-radius:12px;object-fit:fill;z-index:3}
 @media (prefers-reduced-motion:no-preference){.cam-fit{animation:fitin .45s ease-out}@keyframes fitin{from{transform:scale(1.25);opacity:.4}}}
 @media (prefers-reduced-motion:no-preference){.cam-frame.got{animation:pop .35s ease-out}@keyframes pop{from{transform:scale(1.04)}}}
@@ -268,7 +269,8 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
 <div class="cam" id="cam" hidden role="dialog" aria-modal="true" aria-label="Take a picture of the card">
   <video id="cam-video" playsinline muted autoplay></video>
   <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span><img class="cam-fit" id="cam-fit" alt="" hidden></div></div>
-  <p class="cam-tip">Fit the pink card inside the frame. It takes the picture by itself.</p>
+  <div class="cam-box" id="cam-box" hidden></div>
+  <p class="cam-tip">Point the camera at the pink card. It takes the picture by itself and fits the card in the frame.</p>
   <p class="cam-status" id="cam-status" aria-live="polite">Starting camera…</p>
   <img class="cam-freeze" id="cam-freeze" alt="" hidden>
   <div class="cam-bar">
@@ -422,7 +424,7 @@ function parseCard(text){
   const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
   const firstNum=v=>{const m=v.match(/[0-9OoIl|]{4,}/);return m?digits(m[0]):digits(v)};
   out.contract=firstNum(out.contract);out.vendor=firstNum(out.vendor);
-  out.card=(out.card.split(' ')[0]||'').toUpperCase();out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
+  {const t=out.card.toUpperCase().split(/\s+/).filter(Boolean);out.card=t[0]||'';if(t[1]&&/^[A-Z0-9]{3,8}$/.test(t[1])&&/\d/.test(t[1])&&/\d/.test(t[0]))out.card+=' '+t[1];}out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
   return out;
 }
 async function ocrDetails(img,bc){
@@ -603,39 +605,54 @@ async function camFocus(point){const t=camStream&&camStream.getVideoTracks()[0];
 function closeCam(){clearInterval(camTimer);camTimer=null;$('cam').hidden=true;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null}
 function camGuide(){const v=$('cam-video'),vw=v.videoWidth,vh=v.videoHeight,r=v.getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect();
   const s=Math.max(r.width/vw,r.height/vh),ox=(r.width-vw*s)/2,oy=(r.height-vh*s)/2;
-  return {x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh}}
+  return {x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh,vx:-ox/s/vw,vy:-oy/s/vh,vw:r.width/s/vw,vh:r.height/s/vh}}
 const camCan=document.createElement('canvas');
 function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWidth<200||v.readyState<2)return;
+  // look at everything visible on screen and find the pink card anywhere in it
   const g=camGuide(),vw=v.videoWidth,vh=v.videoHeight;
-  // look at the frame plus a 14% ring around it
-  const m=0.14,rx=Math.max(0,(g.x-g.w*m)*vw),ry=Math.max(0,(g.y-g.h*m)*vh),rw=Math.min(vw-rx,g.w*(1+2*m)*vw),rh=Math.min(vh-ry,g.h*(1+2*m)*vh);
-  const W=200,H=Math.round(W*rh/rw);camCan.width=W;camCan.height=H;const cx=camCan.getContext('2d',{willReadFrequently:true});cx.drawImage(v,rx,ry,rw,rh,0,0,W,H);
-  const d=cx.getImageData(0,0,W,H).data;
-  const fx0=(g.x*vw-rx)/rw*W,fy0=(g.y*vh-ry)/rh*H,fx1=fx0+g.w*vw/rw*W,fy1=fy0+g.h*vh/rh*H;
-  let inP=0,inN=0,outP=0,outN=0,sx0=W,sx1=0,sy0=H,sy1=0,sharp=0,sn=0;
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],gg=d[i+1],b=d[i+2];const pink=r>110&&r-gg>22&&r-b>8&&gg<235;
-    const inside=x>=fx0&&x<fx1&&y>=fy0&&y<fy1;
-    if(inside){inN++;if(pink){inP++;if(x<sx0)sx0=x;if(x>sx1)sx1=x;if(y<sy0)sy0=y;if(y>sy1)sy1=y}
-      if(x>0&&y>0){const l=0.3*r+0.59*gg+0.11*b,j=i-4,k=i-W*4;const lx=0.3*d[j]+0.59*d[j+1]+0.11*d[j+2],ly=0.3*d[k]+0.59*d[k+1]+0.11*d[k+2];sharp+=Math.abs(l-lx)+Math.abs(l-ly);sn++}}
-    else{outN++;if(pink)outP++}}
-  const fill=inP/Math.max(1,inN),spill=outP/Math.max(1,outN);sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.995,sharp);
-  const fr=$('cam-frame');
-  if(fill<0.35){fr.classList.remove('ready');camHist=[];camStatus(fill<0.08?'Point the camera at the pink card':'Move closer to the card');return}
-  if(spill>0.12){fr.classList.remove('ready');camHist=[];camStatus('Move back so the whole card is inside the frame');return}
-  if(fill<0.55){fr.classList.remove('ready');camHist=[];camStatus('Move a little closer');return}
-  const box=[sx0,sy0,sx1,sy1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
+  const rx=Math.max(0,g.vx*vw),ry=Math.max(0,g.vy*vh),rw=Math.min(vw-rx,g.vw*vw),rh=Math.min(vh-ry,g.vh*vh);
+  const W=160,H=Math.max(40,Math.round(W*rh/rw));camCan.width=W;camCan.height=H;const cx=camCan.getContext('2d',{willReadFrequently:true});cx.drawImage(v,rx,ry,rw,rh,0,0,W,H);
+  const d=cx.getImageData(0,0,W,H).data,N=W*H,m=new Uint8Array(N);
+  for(let i=0;i<N;i++){const r=d[i*4],gg=d[i*4+1],b=d[i*4+2];m[i]=(r>105&&r-gg>=18&&r-b>=8&&b>=gg-20&&gg<240)?1:0}
+  // largest connected pink area
+  const lab=new Int32Array(N),st=new Int32Array(N);let best=null,id=0;
+  for(let i=0;i<N;i++){if(!m[i]||lab[i])continue;id++;let sp=0,cnt=0,x0=W,x1=0,y0=H,y1=0;st[sp++]=i;lab[i]=id;
+    while(sp){const j=st[--sp],x=j%W,y=(j/W)|0;cnt++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      if(x>0&&m[j-1]&&!lab[j-1]){lab[j-1]=id;st[sp++]=j-1}if(x<W-1&&m[j+1]&&!lab[j+1]){lab[j+1]=id;st[sp++]=j+1}
+      if(y>0&&m[j-W]&&!lab[j-W]){lab[j-W]=id;st[sp++]=j-W}if(y<H-1&&m[j+W]&&!lab[j+W]){lab[j+W]=id;st[sp++]=j+W}}
+    if(!best||cnt>best.cnt)best={cnt,x0,x1,y0,y1,id}}
+  // sharpness over the card area
+  let sharp=0,sn=0;
+  if(best)for(let y=Math.max(1,best.y0);y<=best.y1;y++)for(let x=Math.max(1,best.x0);x<=best.x1;x++){const i=(y*W+x)*4,j=i-4,k=i-W*4;
+    const l=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2],lx=0.3*d[j]+0.59*d[j+1]+0.11*d[j+2],ly=0.3*d[k]+0.59*d[k+1]+0.11*d[k+2];sharp+=Math.abs(l-lx)+Math.abs(l-ly);sn++}
+  sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.995,sharp);
+  const fr=$('cam-frame'),no=t=>{fr.classList.remove('ready');camHist=[];camBox(null);camStatus(t)};
+  if(!best||best.cnt<N*0.03)return no('Point the camera at the pink card');
+  camBox(best,g,W,H);
+  const bw=best.x1-best.x0+1,bh=best.y1-best.y0+1;
+  const edge=best.x0<=1||best.y0<=1||best.x1>=W-2||best.y1>=H-2;
+  if(edge)return no('Move back so the whole card shows');
+  const fw=g.w/g.vw*W; // outline width in this grid
+  if(Math.max(bw,bh)<fw*0.55)return no('Move closer to the card');
+  if(best.cnt<bw*bh*0.45)return no('Hold the card flat');
+  const box=[best.x0,best.y0,best.x1,best.y1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
   fr.classList.add('ready');
   if(camHist.length<4){camStatus('Hold steady…');return}
   const a=camHist[0].box,moved=Math.max(...box.map((v2,i)=>Math.abs(v2-a[i])));
   if(moved>W*0.03){camHist=camHist.slice(-1);camStatus('Hold steady…');return}
-  if(sharp<camSharpMax*0.8||sharp<8){camStatus('Focusing…');if(camHist.length===4)camFocus({x:g.x+g.w/2,y:g.y+g.h/2});return}
+  if(sharp<camSharpMax*0.8||sharp<6){camStatus('Focusing…');if(camHist.length===4)camFocus({x:(rx+(best.x0+best.x1)/2/W*rw)/vw,y:(ry+(best.y0+best.y1)/2/H*rh)/vh});return}
   camCapture(true);
 }
+// green box around the card the camera found
+function camBox(b,g,W,H){const el=$('cam-box');if(!el)return;if(!b){el.hidden=true;return}
+  const v=$('cam-video'),r=v.getBoundingClientRect(),c=$('cam').getBoundingClientRect();
+  el.style.left=(r.left-c.left+b.x0/W*r.width)+'px';el.style.top=(r.top-c.top+b.y0/H*r.height)+'px';
+  el.style.width=((b.x1-b.x0+1)/W*r.width)+'px';el.style.height=((b.y1-b.y0+1)/H*r.height)+'px';el.hidden=false}
 function frameSharpness(c){const W=360,H=Math.round(W*c.height/c.width),t=document.createElement('canvas');t.width=W;t.height=H;const g=t.getContext('2d');g.drawImage(c,0,0,W,H);
   const d=g.getImageData(Math.round(W*0.15),Math.round(H*0.2),Math.round(W*0.7),Math.round(H*0.6)).data,w=Math.round(W*0.7);let s=0,n=0;
   for(let i=w*4+4;i<d.length;i+=4){const l=d[i]+d[i+1]+d[i+2],lx=d[i-4]+d[i-3]+d[i-2],ly=d[i-w*4]+d[i-w*4+1]+d[i-w*4+2];s+=(l-lx)*(l-lx)+(l-ly)*(l-ly);n++}return s/Math.max(1,n)}
 function grabFrame(v){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
-async function camCapture(auto){const v=$('cam-video');if(camBusy)return;if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
+async function camCapture(auto){const v=$('cam-video');if(camBusy)return;camBox(null);if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
   camBusy=true;clearInterval(camTimer);const guide=camGuide();camStatus('Focusing and taking picture…');
   // freeze the preview right away
   let first=grabFrame(v);const fz=$('cam-freeze');fz.src=first.toDataURL('image/jpeg',0.7);fz.hidden=false;$('cam-frame').className='cam-frame got';
@@ -648,7 +665,7 @@ async function camCapture(auto){const v=$('cam-video');if(camBusy)return;if(!v.v
     blob=await new Promise(res=>best.toBlob(res,'image/jpeg',0.95))}
   let file=blob?new File([blob],'photo.jpg',{type:blob.type||'image/jpeg'}):null,g2=guide;
   // pull the card into the outline: straighten and size it to fit exactly, and show it there
-  if(file){try{const im=await loadImage(file);const wc=warpCard(im);if(wc){const fb=await new Promise(r=>wc.toBlob(r,'image/jpeg',0.95));if(fb){file=new File([fb],'card.jpg',{type:'image/jpeg'});g2=null;const fit=$('cam-fit');fit.src=URL.createObjectURL(fb);fit.hidden=false}}}catch(e){}}
+  if(file){try{const im=await loadImage(file);const wc=warpCard(im);if(wc){const fb=await new Promise(r=>wc.toBlob(r,'image/jpeg',0.95));if(fb){file=new File([fb],'card.jpg',{type:'image/jpeg'});g2=null;const fit=$('cam-fit');fit.src=URL.createObjectURL(fb);fit.hidden=false;$('cam-frame').classList.add('fitted')}}}catch(e){}}
   camStatus(auto?'Got it! Card captured':'Picture taken');
   await new Promise(r=>setTimeout(r,900));closeCam();$('cam-fit').hidden=true;
   if(file)handlePhoto(file,g2)}
