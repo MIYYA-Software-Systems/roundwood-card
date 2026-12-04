@@ -96,7 +96,7 @@ label.btn:focus-within{outline:3px solid var(--pink-edge)}
 .cam{position:fixed;inset:0;z-index:40;background:#000;color:#fff;display:flex;flex-direction:column}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cam-shade{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
-.cam-frame{position:relative;width:min(88vw,calc(62vh * 1.588));aspect-ratio:1.588;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.55);outline:2px dashed rgba(255,255,255,.85);outline-offset:-2px}
+.cam-frame{position:relative;width:min(90vw,calc(64vh * 1.588));aspect-ratio:1.588;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.55);outline:2px dashed rgba(255,255,255,.85);outline-offset:-2px}
 .cam-c{position:absolute;width:28px;height:28px;border:4px solid #f4bfb0}
 .cam-c.tl{top:-4px;left:-4px;border-right:0;border-bottom:0;border-top-left-radius:14px}.cam-c.tr{top:-4px;right:-4px;border-left:0;border-bottom:0;border-top-right-radius:14px}
 .cam-c.bl{bottom:-4px;left:-4px;border-right:0;border-top:0;border-bottom-left-radius:14px}.cam-c.br{bottom:-4px;right:-4px;border-left:0;border-top:0;border-bottom-right-radius:14px}
@@ -497,7 +497,7 @@ function cropCard(img,guide){let c=null;try{c=warpCard(img)}catch(e){c=null}if(c
 /* Straighten by the text: find the angle that makes printed lines level */
 function deskew(c){const W=Math.min(800,c.width),H=Math.round(W*c.height/c.width),t=document.createElement('canvas');t.width=W;t.height=H;const g=t.getContext('2d');g.drawImage(c,0,0,W,H);
   const d=g.getImageData(0,0,W,H).data;let sum=0;const L=new Float32Array(W*H);for(let i=0,j=0;j<L.length;i+=4,j++){L[j]=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];sum+=L[j]}
-  const P=new Uint8Array(W*H);for(let i=0,j=0;j<P.length;i+=4,j++)P[j]=isPink(d[i],d[i+1],d[i+2])?1:0;
+  const P=pinkMask(d,W*H,false);
   const pk=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&P[y*W+x]===1;
   const nearPink=(x,y)=>(pk(x-6,y)&&pk(x+6,y))||(pk(x,y-6)&&pk(x,y+6));
   // printed ink only: dark pixels sitting on the pink card (ignores hands, shadows and background)
@@ -515,10 +515,24 @@ function deskew(c){const W=Math.min(800,c.width),H=Math.round(W*c.height/c.width
 /* Find the pink card's four corners and straighten it into an exact card-shaped image (85.6 x 54 mm) */
 const CARD_W=1800,CARD_H=Math.round(1800/1.585);
 function isPink(r,g,b){return r>150&&r-g>=20&&r-g<=115&&r-b>=10&&r+g+b>400}
+/* Pink pixels, with skin removed: when a photo holds both a pink card and a hand, the card is the
+   more purple-pink group of colours and skin the more orange group, so keep only the pinker group. */
+function pinkMask(d,n,loose){const m=new Uint8Array(n),hu=new Int8Array(n),hist=new Float32Array(121);let cnt=0;
+  for(let i=0,j=0;i<n;i++,j+=4){const r=d[j],g=d[j+1],b=d[j+2];
+    const ok=loose?(r>105&&r-g>=18&&r-b>=8&&g<240&&b>=g-45):isPink(r,g,b);if(!ok)continue;
+    const mn=Math.min(g,b),h=Math.max(-60,Math.min(60,Math.round(60*(g-b)/Math.max(1,r-mn))));m[i]=1;hu[i]=h;hist[h+60]++;cnt++}
+  if(cnt<50)return m;
+  const sm=new Float32Array(121);for(let i=0;i<121;i++){let a=0;for(let k=-3;k<=3;k++){const q=i+k;if(q>=0&&q<121)a+=hist[q]}sm[i]=a}
+  let lo=0,hi=0;for(let i=0;i<121;i++){const h=i-60;if(h<=4)lo+=hist[i];if(h>=10)hi+=hist[i]}
+  if(lo<cnt*0.12||hi<cnt*0.12)return m;
+  let pA=0,iA=0,pB=0,iB=0;for(let i=0;i<121;i++){const h=i-60;if(h<=4&&sm[i]>pA){pA=sm[i];iA=i}if(h>=10&&sm[i]>pB){pB=sm[i];iB=i}}
+  let vi=iA,vv=1e18;for(let i=iA;i<=iB;i++)if(sm[i]<vv){vv=sm[i];vi=i}
+  if(vv>0.45*Math.min(pA,pB))return m;
+  const cut=vi-60;for(let i=0;i<n;i++)if(m[i]&&hu[i]>=cut)m[i]=0;return m}
 function warpCard(img){
   const W0=img.naturalWidth,H0=img.naturalHeight,sw=Math.min(520,W0),k=W0/sw,sh=Math.round(H0/k);
   const t=document.createElement('canvas');t.width=sw;t.height=sh;const tg=t.getContext('2d');tg.drawImage(img,0,0,sw,sh);const d=tg.getImageData(0,0,sw,sh).data;
-  let m=new Uint8Array(sw*sh);for(let i=0,j=0;i<m.length;i++,j+=4)m[i]=isPink(d[j],d[j+1],d[j+2])?1:0;
+  let m=pinkMask(d,sw*sh,false);
   // close text/barcode holes, then cut thin bridges to fingers or background
   const morph=(src,r,dil)=>{const o=new Uint8Array(src.length),tmp=new Uint8Array(src.length);
     for(let y=0;y<sh;y++){for(let x=0;x<sw;x++){let v=dil?0:1;for(let dx=-r;dx<=r;dx++){const xx=x+dx;const s2=(xx<0||xx>=sw)?(dil?0:1):src[y*sw+xx];if(dil?s2:!s2){v=dil?1:0;break}}tmp[y*sw+x]=v}}
@@ -536,28 +550,45 @@ function warpCard(img){
   const pts=[];for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){const i=y*sw+x;if(lab[i]!==best)continue;
     if(x===0||y===0||x===sw-1||y===sh-1||lab[i-1]!==best||lab[i+1]!==best||lab[i-sw]!==best||lab[i+sw]!==best)pts.push([x,y])}
   // card cut off by the photo edge: corners unknown, let the text-straightening path handle it
-  const onEdge=pts.filter(([x,y])=>x<=1||y<=1||x>=sw-2||y>=sh-2).length;if(onEdge>pts.length*0.12)return null;
+  const isE=([x,y])=>x<=1||y<=1||x>=sw-2||y>=sh-2,onEdge=pts.filter(isE).length,cutOff=onEdge>pts.length*0.04;if(onEdge>pts.length*0.45)return null;
   // tightest rotated rectangle gives the card's tilt
-  let bestA=1e18,bestT=0;for(let deg=-45;deg<45;deg+=0.5){const th=deg*Math.PI/180,c=Math.cos(th),sn=Math.sin(th);let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
-    for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v}const A=(u1-u0)*(v1-v0);if(A<bestA){bestA=A;bestT=th}}
+  const apts=cutOff?pts.filter(p=>!isE(p)):pts;let bestA=1e18,bestT=0;for(let deg=-45;deg<45;deg+=0.5){const th=deg*Math.PI/180,c=Math.cos(th),sn=Math.sin(th);let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
+    for(const [x,y] of apts){const u=x*c+y*sn,v=-x*sn+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v}const A=(u1-u0)*(v1-v0);if(A<bestA){bestA=A;bestT=th}}
   const c=Math.cos(bestT),sn=Math.sin(bestT);let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v}
   const back=(u,v)=>[u*c-v*sn,u*sn+v*c];
+  if(cutOff){ // stretch the visible part out to a full card shape on the side the photo edge cut off
+    const eu=[],ev=[];for(const p of pts)if(isE(p)){eu.push(p[0]*c+p[1]*sn);ev.push(-p[0]*sn+p[1]*c)}
+    const mu=eu.reduce((a,b)=>a+b,0)/eu.length,mv=ev.reduce((a,b)=>a+b,0)/ev.length,du=u1-u0,dv=v1-v0,R=CARD_W/CARD_H;
+    const cu=(u0+u1)/2,cv=(v0+v1)/2,dirU=Math.abs(mu-cu)/du>=Math.abs(mv-cv)/dv;var U0=u0,U1=u1,V0=v0,V1=v1,ext='';
+    // the side along the cut is fully visible; the cut side's true length follows from the card's shape
+    const full=dirU?dv:du,cur=dirU?du:dv,cands=[full*R,full/R].filter(t=>t>=cur*0.97),need=cands.length?Math.max(0,Math.min(...cands)-cur):0;
+    if(dirU){if(mu>cu){u1+=need;ext='u1'}else{u0-=need;ext='u0'}}else{if(mv>cv){v1+=need;ext='v1'}else{v0-=need;ext='v0'}}
+  }
   const rect=[back(u0,v0),back(u1,v0),back(u1,v1),back(u0,v1)];
   // refine each corner toward the real card corner (handles camera angle), but never far from the rectangle
   const diag=Math.hypot(u1-u0,v1-v0);
   const corner=(sx,sy,rc)=>{let bp=null,bs=-1e18;for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;const sc2=sx*u+sy*v;if(sc2>bs){bs=sc2;bp=[x,y]}}
-    return Math.hypot(bp[0]-rc[0],bp[1]-rc[1])<diag*0.12?bp:rc};
-  let q=[corner(-1,-1,rect[0]),corner(1,-1,rect[1]),corner(1,1,rect[2]),corner(-1,1,rect[3])].map(p=>[p[0]*k,p[1]*k]);
+    return !cutOff&&Math.hypot(bp[0]-rc[0],bp[1]-rc[1])<diag*0.12?bp:rc};
+  let q;
+  if(cutOff&&ext){ // refine the two real corners, then move the filled-in corners along with them
+    const r0=[back(U0,V0),back(U1,V0),back(U1,V1),back(U0,V1)],dg=Math.hypot(U1-U0,V1-V0),S=[[-1,-1],[1,-1],[1,1],[-1,1]];
+    const ref=i=>{let bp=null,bs=-1e18;for(const p of pts){if(isE(p))continue;const u=p[0]*c+p[1]*sn,v=-p[0]*sn+p[1]*c,sc2=S[i][0]*u+S[i][1]*v;if(sc2>bs){bs=sc2;bp=p}}
+      return bp&&Math.hypot(bp[0]-r0[i][0],bp[1]-r0[i][1])<dg*0.2?bp:r0[i]};
+    const pair={u1:[[0,1],[3,2]],u0:[[1,0],[2,3]],v1:[[0,3],[1,2]],v0:[[3,0],[2,1]]}[ext];
+    q=rect.slice();for(const [real,fake] of pair){const rp=ref(real);q[fake]=[rect[fake][0]+rp[0]-r0[real][0],rect[fake][1]+rp[1]-r0[real][1]];q[real]=rp}
+    q=q.map(p=>[p[0]*k,p[1]*k]);
+  }else q=[corner(-1,-1,rect[0]),corner(1,-1,rect[1]),corner(1,1,rect[2]),corner(-1,1,rect[3])].map(p=>[p[0]*k,p[1]*k]);
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   const top=dist(q[0],q[1]),left=dist(q[0],q[3]);if(top<20||left<20)return null;
   if(left>top*1.15)q=[q[3],q[0],q[1],q[2]];
   {const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;q=q.map(([x,y])=>[cx+(x-cx)*1.025,cy+(y-cy)*1.025])}
   const Hm=homography([[0,0],[CARD_W,0],[CARD_W,CARD_H],[0,CARD_H]],q);if(!Hm)return null;
+  const fillC=[0,0,0];{let n2=0;for(let i=0;i<lab.length;i+=7)if(lab[i]===best){fillC[0]+=d[i*4];fillC[1]+=d[i*4+1];fillC[2]+=d[i*4+2];n2++}for(let ch=0;ch<3;ch++)fillC[ch]=n2?fillC[ch]/n2:255}
   const sc=document.createElement('canvas');sc.width=W0;sc.height=H0;const sg=sc.getContext('2d');sg.drawImage(img,0,0);const src=sg.getImageData(0,0,W0,H0).data;
   const out=document.createElement('canvas');out.width=CARD_W;out.height=CARD_H;const og=out.getContext('2d');const od=og.createImageData(CARD_W,CARD_H);const o=od.data;
   for(let y=0;y<CARD_H;y++)for(let x=0;x<CARD_W;x++){const w=Hm[6]*x+Hm[7]*y+1,sx=(Hm[0]*x+Hm[1]*y+Hm[2])/w,sy=(Hm[3]*x+Hm[4]*y+Hm[5])/w;
     const x0=Math.floor(sx),y0=Math.floor(sy),fx=sx-x0,fy=sy-y0,oi=(y*CARD_W+x)*4;
-    if(x0<0||y0<0||x0>=W0-1||y0>=H0-1){o[oi]=o[oi+1]=o[oi+2]=255;o[oi+3]=255;continue}
+    if(x0<0||y0<0||x0>=W0-1||y0>=H0-1){o[oi]=fillC[0];o[oi+1]=fillC[1];o[oi+2]=fillC[2];o[oi+3]=255;continue}
     const i00=(y0*W0+x0)*4,i10=i00+4,i01=i00+W0*4,i11=i01+4;
     for(let ch=0;ch<3;ch++)o[oi+ch]=(src[i00+ch]*(1-fx)+src[i10+ch]*fx)*(1-fy)+(src[i01+ch]*(1-fx)+src[i11+ch]*fx)*fy;o[oi+3]=255}
   og.putImageData(od,0,0);return out;
@@ -612,8 +643,7 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   const g=camGuide(),vw=v.videoWidth,vh=v.videoHeight;
   const rx=Math.max(0,g.vx*vw),ry=Math.max(0,g.vy*vh),rw=Math.min(vw-rx,g.vw*vw),rh=Math.min(vh-ry,g.vh*vh);
   const W=160,H=Math.max(40,Math.round(W*rh/rw));camCan.width=W;camCan.height=H;const cx=camCan.getContext('2d',{willReadFrequently:true});cx.drawImage(v,rx,ry,rw,rh,0,0,W,H);
-  const d=cx.getImageData(0,0,W,H).data,N=W*H,m=new Uint8Array(N);
-  for(let i=0;i<N;i++){const r=d[i*4],gg=d[i*4+1],b=d[i*4+2];m[i]=(r>105&&r-gg>=18&&r-b>=8&&b>=gg-20&&gg<240)?1:0}
+  const d=cx.getImageData(0,0,W,H).data,N=W*H,m=pinkMask(d,N,true);
   // largest connected pink area
   const lab=new Int32Array(N),st=new Int32Array(N);let best=null,id=0;
   for(let i=0;i<N;i++){if(!m[i]||lab[i])continue;id++;let sp=0,cnt=0,x0=W,x1=0,y0=H,y1=0;st[sp++]=i;lab[i]=id;
@@ -633,7 +663,8 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   const edge=best.x0<=1||best.y0<=1||best.x1>=W-2||best.y1>=H-2;
   if(edge)return no('Move back so the whole card shows');
   const fw=g.w/g.vw*W; // outline width in this grid
-  if(Math.max(bw,bh)<fw*0.55)return no('Move closer to the card');
+  if(Math.max(bw,bh)<fw*0.6)return no('Move closer to the card');
+  if(Math.max(bw,bh)<fw*0.85)return no('A little closer');
   if(best.cnt<bw*bh*0.45)return no('Hold the card flat');
   const box=[best.x0,best.y0,best.x1,best.y1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
   fr.classList.add('ready');
