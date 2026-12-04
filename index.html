@@ -89,7 +89,23 @@ textarea{min-height:64px;resize:vertical}
 .pickbtn:focus-within{outline:3px solid var(--pink-edge);outline-offset:2px}
 label.btn:focus-within{outline:3px solid var(--pink-edge)}
 #snap-result{display:grid;gap:10px}
-#snap-img{width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+#snap-img{width:100%;max-height:340px;object-fit:contain;border-radius:10px;background:var(--bg)}
+.retake{display:grid;gap:8px;background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:12px}
+.retake.okay{background:transparent;padding:0;color:var(--muted)}
+.retake.okay .btn{background:transparent;color:var(--fg);border:1.5px solid var(--line)}
+.cam{position:fixed;inset:0;z-index:40;background:#000;color:#fff;display:flex;flex-direction:column}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam-shade{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.cam-frame{position:relative;width:min(88vw,calc(62vh * 1.588));aspect-ratio:1.588;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.55);outline:2px dashed rgba(255,255,255,.85);outline-offset:-2px}
+.cam-c{position:absolute;width:28px;height:28px;border:4px solid #f4bfb0}
+.cam-c.tl{top:-4px;left:-4px;border-right:0;border-bottom:0;border-top-left-radius:14px}.cam-c.tr{top:-4px;right:-4px;border-left:0;border-bottom:0;border-top-right-radius:14px}
+.cam-c.bl{bottom:-4px;left:-4px;border-right:0;border-top:0;border-bottom-left-radius:14px}.cam-c.br{bottom:-4px;right:-4px;border-left:0;border-top:0;border-bottom-right-radius:14px}
+.cam-tip{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 18px);text-align:center;font-weight:600;padding:0 20px;text-shadow:0 1px 3px #000;margin:0}
+.cam-bar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:18px 24px calc(env(safe-area-inset-bottom,0px) + 22px)}
+.cam-x{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;font:600 1rem var(--body);padding:10px 18px;min-height:44px;cursor:pointer}
+.cam-shot{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.45);background-clip:padding-box;cursor:pointer}
+.cam-shot:active{transform:scale(.94)}
+.cam-sp{width:84px}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.95rem}
 .steps li{display:flex;gap:10px;align-items:flex-start}
 .steps .ic{flex:0 0 20px;height:20px;border-radius:50%;border:2px solid var(--line);box-sizing:border-box;margin-top:1px}
@@ -192,6 +208,10 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
         <li id="st-ai"><span class="ic"></span><span class="tx">Reading printed details</span></li>
       </ul>
       <button type="button" class="btn ghost" id="snap-cancel" hidden>Stop reading</button>
+      <div class="retake" id="retake" hidden>
+        <p id="retake-msg"></p>
+        <button type="button" class="btn" id="retake-btn">Retake photo</button>
+      </div>
     </div>
   </section>
   <h2 style="margin-top:4px">2. Check the details</h2>
@@ -235,6 +255,16 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
     <span style="flex:1 1 160px">Remove this card from this phone?</span>
     <button class="btn danger" id="del-yes" style="min-height:40px;padding:8px 14px">Remove</button>
     <button class="btn ghost" id="del-no" style="min-height:40px;padding:8px 14px;color:#111">Keep</button>
+  </div>
+</div>
+<div class="cam" id="cam" hidden role="dialog" aria-modal="true" aria-label="Take a picture of the card">
+  <video id="cam-video" playsinline muted autoplay></video>
+  <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span></div></div>
+  <p class="cam-tip">Fit the pink card inside the frame. Hold steady, avoid glare.</p>
+  <div class="cam-bar">
+    <button type="button" class="cam-x" id="cam-cancel">Cancel</button>
+    <button type="button" class="cam-shot" id="cam-shot" aria-label="Take picture"></button>
+    <span class="cam-sp"></span>
   </div>
 </div>
 <div class="toast" id="toast" hidden></div>
@@ -364,7 +394,7 @@ async function getOcr(){if(!ocrWorker){ocrWorker=await Tesseract.createWorker('e
 function ocrCanvas(img){const c=canvasFrom(img,2000,false),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height),a=d.data;
   for(let i=0;i<a.length;i+=4){let y=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];y=Math.max(0,Math.min(255,(y-60)*1.6));a[i]=a[i+1]=a[i+2]=y}g.putImageData(d,0,0);return c}
 function parseCard(text){
-  const lines=text.split(/\n/).map(l=>l.replace(/[|‘’`]/g,' ').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(]+/,'')).filter(Boolean);
+  const low=new Set();const lines=text.split(/\n/).map(l=>{const lo=l.startsWith('\u0001');const t=l.replace(/\u0001/g,'').replace(/[|‘’`]/g,' ').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(]+/,'');if(lo&&t)low.add(t);return t}).filter(Boolean);
   const wordy=l=>{const t=l.replace(/\s/g,'');const w=(l.match(/[A-Za-z0-9()]{3,}/g)||[]).join('');return t.length>0&&w.length/t.length>=0.6};
   const out={contract:'',card:'',vendor:'',vname:'',own:'',comments:''};
   const pats=[['vname',/^vend[o0]r\s*nam[e3]\s*[:;.]?\s*(.*)$/i],['vendor',/^vend[o0]r\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/^c[o0]ntract\s*[#H*]?\s*[:;.]?\s*(.*)$/i],
@@ -372,7 +402,7 @@ function parseCard(text){
   let inComments=false;const extra=[];
   for(const l of lines){let hit=false;
     for(const [k,re] of pats){const m=l.match(re);if(m){out[k]=m[1].trim();hit=true;inComments=k==='comments';break}}
-    if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l))extra.push(l);else inComments=false}}
+    if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l)&&!low.has(l))extra.push(l);else inComments=false}}
   if(extra.length)out.comments=(out.comments+'\n'+extra.join('\n')).trim();
   const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
   out.contract=digits(out.contract);out.vendor=digits(out.vendor);
@@ -381,7 +411,7 @@ function parseCard(text){
 }
 async function ocrDetails(img,bc){
   step('st-ai','run','Getting text reader ready… (first time takes a moment)');
-  try{const w=await getOcr();const {data}=await w.recognize(ocrCanvas(img));const r=parseCard(data.text||'');
+  try{const w=await getOcr();const {data}=await w.recognize(ocrCanvas(img));const txt=Array.isArray(data.lines)&&data.lines.length?data.lines.map(l=>(l.confidence<70?'\u0001':'')+String(l.text||'').replace(/\n/g,' ')).join('\n'):(data.text||'');const r=parseCard(txt);
     const found=['contract','vendor','vname','own','comments'].filter(k=>r[k]);
     if(!found.length){step('st-ai','warn','Could not read the printed details. Try a closer, sharper photo, or type them in.');return}
     for(const k of ['contract','vendor','vname','own','comments'])setField(k,r[k],r[k]?'Read from photo, please check':'Not found on photo, please type it');
@@ -394,11 +424,16 @@ let sampleFn=null,snapCtl=null;
 (async()=>{try{if(window.claude&&claude.use){sampleFn=await claude.use('sample');if(sampleFn){const l=await sampleFn.limits().catch(()=>null);if(!l||!l.images)sampleFn=null}}}catch(e){sampleFn=null}})();
 $('snap-cancel').onclick=()=>snapCtl&&snapCtl.abort();
 $('photo-btn').onclick=()=>{const p=$('photo-pick');p.hidden=!p.hidden;$('photo-btn').setAttribute('aria-expanded',!p.hidden)};
-async function onPhoto(e){$('photo-pick').hidden=true;$('photo-btn').setAttribute('aria-expanded','false');
-  const file=e.target.files&&e.target.files[0];e.target.value='';if(!file)return;
-  $('snap-result').hidden=false;$('issue-err').hidden=true;
+async function onPhoto(e){const file=e.target.files&&e.target.files[0];e.target.value='';if(file)await handlePhoto(file,null)}
+async function handlePhoto(file,guide){$('photo-pick').hidden=true;$('photo-btn').setAttribute('aria-expanded','false');
+  $('snap-result').hidden=false;$('issue-err').hidden=true;$('retake').hidden=true;
+  try{await processPhoto(file,guide)}finally{afterRead()}
+}
+async function processPhoto(file,guide){
   let img;try{img=await loadImage(file)}catch(x){step('st-bc','warn',x.message);step('st-ai','off','Reading printed details');return}
-  $('snap-img').src=img.src;
+  step('st-bc','run','Finding the card in the photo…');
+  try{const c=cropCard(img,guide);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));if(blob){file=new File([blob],'card.jpg',{type:'image/jpeg'});img=await loadImage(file)}}catch(x){}
+  $('snap-img').src=img.src;$('snap-result').scrollIntoView({behavior:'smooth',block:'start'});
   for(const k in F)setField(k,'',null);
   step('st-bc','run','Reading barcode…');step('st-ai','off','Reading printed details');
   const bc=await readBarcode(img);
@@ -423,6 +458,49 @@ async function onPhoto(e){$('photo-pick').hidden=true;$('photo-btn').setAttribut
     step('st-ai','warn',msg);
   }finally{$('snap-cancel').hidden=true;snapCtl=null;renderPreview()}
 }
+function afterRead(){
+  if($('st-ai').dataset.s==='run'||$('st-bc').dataset.s==='run')return;
+  const need=[['contract','Contract #'],['card','Card #'],['vendor','Vendor #'],['vname','Vendor name'],['own','Ownership ID'],['comments','Comments']].filter(([k])=>!$(F[k]).value.trim()).map(x=>x[1]);
+  const box=$('retake');box.hidden=false;box.classList.toggle('okay',!need.length);
+  $('retake-msg').textContent=need.length?'Not read: '+need.join(', ')+'. Retake the photo closer and in better light, or type them in below.':'Everything was read. If something looks wrong, you can retake the photo.';
+}
+$('retake-btn').onclick=()=>{const p=$('photo-pick');p.hidden=false;$('photo-btn').setAttribute('aria-expanded','true');$('photo-btn').scrollIntoView({behavior:'smooth',block:'center'})};
+/* ---------- card crop: guide frame, then pink-card detection ---------- */
+function cropCard(img,guide){return cropPink(img,null,false)||cropPink(img,guide,true)||canvasFrom(img,2400,false)}
+function cropPink(img,guide,force){
+  const W=img.naturalWidth,H=img.naturalHeight;let x0=0,y0=0,x1=W,y1=H;
+  if(guide){const m=0.18;x0=Math.max(0,(guide.x-m*guide.w)*W);y0=Math.max(0,(guide.y-m*guide.h)*H);x1=Math.min(W,(guide.x+guide.w*(1+m))*W);y1=Math.min(H,(guide.y+guide.h*(1+m))*H)}
+  // find pink card inside the region
+  const sw=Math.min(480,Math.round(x1-x0)),sh=Math.round(sw*(y1-y0)/(x1-x0));const t=document.createElement('canvas');t.width=sw;t.height=sh;
+  const tg=t.getContext('2d');tg.drawImage(img,x0,y0,x1-x0,y1-y0,0,0,sw,sh);const d=tg.getImageData(0,0,sw,sh).data;
+  const cols=new Array(sw).fill(0),rows=new Array(sh).fill(0);let n=0;
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){const i=(y*sw+x)*4,r=d[i],g=d[i+1],b=d[i+2];if(r>110&&r-g>22&&r-b>8&&g<235){cols[x]++;rows[y]++;n++}}
+  let bx0=0,bx1=sw,by0=0,by1=sh;
+  if(n>sw*sh*(guide?0.12:0.06)){const cm=Math.max(...cols)*0.35,rm=Math.max(...rows)*0.35;
+    bx0=cols.findIndex(v=>v>cm);bx1=sw-[...cols].reverse().findIndex(v=>v>cm);by0=rows.findIndex(v=>v>rm);by1=sh-[...rows].reverse().findIndex(v=>v>rm);
+    const px=(bx1-bx0)*0.02,py=(by1-by0)*0.02;bx0=Math.max(0,bx0-px);bx1=Math.min(sw,bx1+px);by0=Math.max(0,by0-py);by1=Math.min(sh,by1+py);
+    if((bx1-bx0)*(by1-by0)<sw*sh*0.08){if(!force)return null;bx0=0;bx1=sw;by0=0;by1=sh}}
+  else if(!force||!guide)return null;
+  const k=(x1-x0)/sw,cx=x0+bx0*k,cy=y0+by0*k,cw=(bx1-bx0)*k,ch=(by1-by0)*k;
+  const out=document.createElement('canvas');const scale=Math.max(1,1800/cw);out.width=Math.round(cw*scale);out.height=Math.round(ch*scale);
+  const og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(img,cx,cy,cw,ch,0,0,out.width,out.height);return out;
+}
+/* ---------- in-app camera with card outline ---------- */
+let camStream=null,useNativeCam=false;
+async function openCam(){
+  try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
+  catch(e){useNativeCam=true;toast('Camera view not available here. Tap Open camera again.');return}
+  const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;try{await v.play()}catch(e){}
+}
+function closeCam(){$('cam').hidden=true;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null}
+$('cam-cancel').onclick=closeCam;
+$('cam-shot').onclick=async()=>{const v=$('cam-video');if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
+  const vw=v.videoWidth,vh=v.videoHeight,r=v.getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect();
+  const s=Math.max(r.width/vw,r.height/vh),ox=(r.width-vw*s)/2,oy=(r.height-vh*s)/2;
+  const guide={x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh};
+  const c=document.createElement('canvas');c.width=vw;c.height=vh;c.getContext('2d').drawImage(v,0,0);closeCam();
+  const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.95));if(blob)handlePhoto(new File([blob],'photo.jpg',{type:'image/jpeg'}),guide)};
+$('photo').addEventListener('click',e=>{if(useNativeCam||!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)||!window.isSecureContext)return;e.preventDefault();openCam()});
 $('photo').addEventListener('change',onPhoto);$('photo-lib').addEventListener('change',onPhoto);
 /* ---------- forester's issued cards ---------- */
 const FKEY='rwcard.issued.v1';let fmem=null,openF=null,confirmF=null;
