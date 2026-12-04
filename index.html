@@ -110,6 +110,8 @@ label.btn:focus-within{outline:3px solid var(--pink-edge)}
 .cam .cam-shade,.cam .cam-tip,.cam .cam-bar,.cam .cam-status{z-index:2}
 .cam-frame.ready{outline-color:#6fcf97}.cam-frame.ready .cam-c{border-color:#6fcf97}
 .cam-frame.got{outline:4px solid #6fcf97}
+.cam-fit{position:absolute;inset:0;width:100%;height:100%;border-radius:12px;object-fit:fill;z-index:3}
+@media (prefers-reduced-motion:no-preference){.cam-fit{animation:fitin .45s ease-out}@keyframes fitin{from{transform:scale(1.25);opacity:.4}}}
 @media (prefers-reduced-motion:no-preference){.cam-frame.got{animation:pop .35s ease-out}@keyframes pop{from{transform:scale(1.04)}}}
 .cam-sp{width:84px}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.95rem}
@@ -265,7 +267,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
 </div>
 <div class="cam" id="cam" hidden role="dialog" aria-modal="true" aria-label="Take a picture of the card">
   <video id="cam-video" playsinline muted autoplay></video>
-  <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span></div></div>
+  <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span><img class="cam-fit" id="cam-fit" alt="" hidden></div></div>
   <p class="cam-tip">Fit the pink card inside the frame. It takes the picture by itself.</p>
   <p class="cam-status" id="cam-status" aria-live="polite">Starting camera…</p>
   <img class="cam-freeze" id="cam-freeze" alt="" hidden>
@@ -399,8 +401,13 @@ Reply with only one JSON object with these string fields:
 let ocrWorker=null;
 async function getOcr(){if(!ocrWorker){ocrWorker=await Tesseract.createWorker('eng',1,{workerPath:'vendor/tesseract/worker.min.js',corePath:'vendor/tesseract/core',langPath:'vendor/tesseract/lang',
   logger:m=>{if(m.status==='recognizing text')step('st-ai','run','Reading printed details… '+Math.round(m.progress*100)+'%');else if(/load/.test(m.status||''))step('st-ai','run','Getting text reader ready…')}})}return ocrWorker}
-function ocrCanvas(img){const c=canvasFrom(img,2000,false),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height),a=d.data;
-  for(let i=0;i<a.length;i+=4){let y=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];y=Math.max(0,Math.min(255,(y-60)*1.6));a[i]=a[i+1]=a[i+2]=y}g.putImageData(d,0,0);return c}
+function ocrCanvas(img,rot180,alt){const c=canvasFrom(img,alt?2600:2000,false),g=c.getContext('2d');
+  if(rot180){const t=document.createElement('canvas');t.width=c.width;t.height=c.height;const tg=t.getContext('2d');tg.translate(c.width,c.height);tg.rotate(Math.PI);tg.drawImage(c,0,0);g.clearRect(0,0,c.width,c.height);g.drawImage(t,0,0)}
+  const d=g.getImageData(0,0,c.width,c.height),a=d.data,hist=new Uint32Array(256),ys=new Uint8ClampedArray(a.length/4);
+  for(let i=0,j=0;i<a.length;i+=4,j++){const y=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];ys[j]=y;hist[ys[j]]++}
+  let lo=0,hi=255,acc=0;const n=ys.length;for(let v=0;v<256;v++){acc+=hist[v];if(acc>n*0.02){lo=v;break}}acc=0;for(let v=255;v>=0;v--){acc+=hist[v];if(acc>n*0.10){hi=v;break}}
+  let med=0;acc=0;for(let v=0;v<256;v++){acc+=hist[v];if(acc>n/2){med=v;break}}if(med<150)alt=!alt;
+  const sc=255/Math.max(30,hi-lo);for(let i=0,j=0;i<a.length;i+=4,j++){const y=alt?Math.max(0,Math.min(255,(ys[j]-lo)*sc)):Math.max(0,Math.min(255,(ys[j]-60)*1.6));a[i]=a[i+1]=a[i+2]=y}g.putImageData(d,0,0);return c}
 function parseCard(text){
   const low=new Set();const lines=text.split(/\n/).map(l=>{const lo=l.startsWith('\u0001');const t=l.replace(/\u0001/g,'').replace(/[|‘’`]/g,' ').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(]+/,'');if(lo&&t)low.add(t);return t}).filter(Boolean);
   const wordy=l=>{const t=l.replace(/\s/g,'');const w=(l.match(/[A-Za-z0-9()]{3,}/g)||[]).join('');return t.length>0&&w.length/t.length>=0.6};
@@ -413,13 +420,18 @@ function parseCard(text){
     if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l)&&!low.has(l))extra.push(l);else inComments=false}}
   if(extra.length)out.comments=(out.comments+'\n'+extra.join('\n')).trim();
   const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
-  out.contract=digits(out.contract);out.vendor=digits(out.vendor);
+  const firstNum=v=>{const m=v.match(/[0-9OoIl|]{4,}/);return m?digits(m[0]):digits(v)};
+  out.contract=firstNum(out.contract);out.vendor=firstNum(out.vendor);
   out.card=(out.card.split(' ')[0]||'').toUpperCase();out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
   return out;
 }
 async function ocrDetails(img,bc){
   step('st-ai','run','Getting text reader ready… (first time takes a moment)');
-  try{const w=await getOcr();const {data}=await w.recognize(ocrCanvas(img));const txt=Array.isArray(data.lines)&&data.lines.length?data.lines.map(l=>(l.confidence<70?'\u0001':'')+String(l.text||'').replace(/\n/g,' ')).join('\n'):(data.text||'');const r=parseCard(txt);
+  try{const w=await getOcr();
+    const readOnce=async(rot,alt)=>{const {data}=await w.recognize(ocrCanvas(img,rot,alt));const txt=Array.isArray(data.lines)&&data.lines.length?data.lines.map(l=>(l.confidence<70?'\u0001':'')+String(l.text||'').replace(/\n/g,' ')).join('\n'):(data.text||'');return parseCard(txt)};
+    const score=r=>['contract','vendor','vname','own','comments','card'].filter(k=>r[k]).length;
+    let r=await readOnce(false),rot=false;if(score(r)<3){step('st-ai','run','Card may be upside down, trying again…');const r2=await readOnce(true);if(score(r2)>score(r)){r=r2;rot=true}}
+    if(score(r)<6&&score(r)>=2){step('st-ai','run','Taking a closer look at the missing details…');const r3=await readOnce(rot,true);for(const k in r)if(!r[k]&&r3[k])r[k]=r3[k]}
     const found=['contract','vendor','vname','own','comments'].filter(k=>r[k]);
     if(!found.length){step('st-ai','warn','Could not read the printed details. Try a closer, sharper photo, or type them in.');return}
     for(const k of ['contract','vendor','vname','own','comments'])setField(k,r[k],r[k]?'Read from photo, please check':'Not found on photo, please type it');
@@ -474,7 +486,49 @@ function afterRead(){
 }
 $('retake-btn').onclick=()=>{const p=$('photo-pick');p.hidden=false;$('photo-btn').setAttribute('aria-expanded','true');$('photo-btn').scrollIntoView({behavior:'smooth',block:'center'})};
 /* ---------- card crop: guide frame, then pink-card detection ---------- */
-function cropCard(img,guide){return cropPink(img,null,false)||cropPink(img,guide,true)||canvasFrom(img,2400,false)}
+function cropCard(img,guide){let c=null;try{c=warpCard(img)}catch(e){c=null}return c||cropPink(img,null,false)||cropPink(img,guide,true)||canvasFrom(img,2400,false)}
+/* Find the pink card's four corners and straighten it into an exact card-shaped image (85.6 x 54 mm) */
+const CARD_W=1800,CARD_H=Math.round(1800/1.585);
+function isPink(r,g,b){return r>105&&r-g>20&&r-b>6&&g<238}
+function warpCard(img){
+  const W0=img.naturalWidth,H0=img.naturalHeight,sw=Math.min(520,W0),k=W0/sw,sh=Math.round(H0/k);
+  const t=document.createElement('canvas');t.width=sw;t.height=sh;const tg=t.getContext('2d');tg.drawImage(img,0,0,sw,sh);const d=tg.getImageData(0,0,sw,sh).data;
+  const m=new Uint8Array(sw*sh);for(let i=0,j=0;i<m.length;i++,j+=4)m[i]=isPink(d[j],d[j+1],d[j+2])?1:0;
+  // close small gaps (text, barcode) inside the card: fill each row between its first and last pink run when the span is mostly pink
+  const lab=new Int32Array(sw*sh);let best=0,bestN=0,cur=0;const st=[];
+  for(let i=0;i<m.length;i++){if(!m[i]||lab[i])continue;cur++;let n=0;st.push(i);lab[i]=cur;
+    while(st.length){const q=st.pop();n++;const x=q%sw,y=(q/sw)|0;
+      if(x>0&&m[q-1]&&!lab[q-1]){lab[q-1]=cur;st.push(q-1)}if(x<sw-1&&m[q+1]&&!lab[q+1]){lab[q+1]=cur;st.push(q+1)}
+      if(y>0&&m[q-sw]&&!lab[q-sw]){lab[q-sw]=cur;st.push(q-sw)}if(y<sh-1&&m[q+sw]&&!lab[q+sw]){lab[q+sw]=cur;st.push(q+sw)}}
+    if(n>bestN){bestN=n;best=cur}}
+  if(bestN<sw*sh*0.05)return null;
+  // corners = extreme points of the biggest pink region
+  let tl=[0,0,1e9],tr=[0,0,-1e9],bl=[0,0,1e9],br=[0,0,-1e9];
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){if(lab[y*sw+x]!==best)continue;const a=x+y,b=x-y;
+    if(a<tl[2])tl=[x,y,a];if(a>br[2])br=[x,y,a];if(b>tr[2])tr=[x,y,b];if(b<bl[2])bl=[x,y,b]}
+  let q=[tl,tr,br,bl].map(p=>[p[0]*k,p[1]*k]);
+  const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const top=dist(q[0],q[1]),left=dist(q[0],q[3]);
+  if(top<20||left<20)return null;
+  // a card held upright (tall) gets turned sideways so the long edge is horizontal
+  if(left>top*1.15)q=[q[3],q[0],q[1],q[2]];
+  // sanity: quad area should match the region size and look like a card
+  const area=Math.abs((q[0][0]*q[1][1]-q[1][0]*q[0][1])+(q[1][0]*q[2][1]-q[2][0]*q[1][1])+(q[2][0]*q[3][1]-q[3][0]*q[2][1])+(q[3][0]*q[0][1]-q[0][0]*q[3][1]))/2;
+  if(area<bestN*k*k*0.75||area>bestN*k*k*1.6)return null;
+  const Hm=homography([[0,0],[CARD_W,0],[CARD_W,CARD_H],[0,CARD_H]],q);if(!Hm)return null;
+  const sc=document.createElement('canvas');sc.width=W0;sc.height=H0;const sg=sc.getContext('2d');sg.drawImage(img,0,0);const src=sg.getImageData(0,0,W0,H0).data;
+  const out=document.createElement('canvas');out.width=CARD_W;out.height=CARD_H;const og=out.getContext('2d');const od=og.createImageData(CARD_W,CARD_H);const o=od.data;
+  for(let y=0;y<CARD_H;y++)for(let x=0;x<CARD_W;x++){const w=Hm[6]*x+Hm[7]*y+1,sx=(Hm[0]*x+Hm[1]*y+Hm[2])/w,sy=(Hm[3]*x+Hm[4]*y+Hm[5])/w;
+    const x0=Math.floor(sx),y0=Math.floor(sy),fx=sx-x0,fy=sy-y0,oi=(y*CARD_W+x)*4;
+    if(x0<0||y0<0||x0>=W0-1||y0>=H0-1){o[oi]=o[oi+1]=o[oi+2]=255;o[oi+3]=255;continue}
+    const i00=(y0*W0+x0)*4,i10=i00+4,i01=i00+W0*4,i11=i01+4;
+    for(let c=0;c<3;c++)o[oi+c]=(src[i00+c]*(1-fx)+src[i10+c]*fx)*(1-fy)+(src[i01+c]*(1-fx)+src[i11+c]*fx)*fy;o[oi+3]=255}
+  og.putImageData(od,0,0);return out;
+}
+function homography(from,to){const A=[],B=[];for(let i=0;i<4;i++){const [x,y]=from[i],[u,v]=to[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);B.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);B.push(v)}
+  const n=8;for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;if(Math.abs(A[p][c])<1e-9)return null;[A[c],A[p]]=[A[p],A[c]];[B[c],B[p]]=[B[p],B[c]];
+    for(let r=0;r<n;r++){if(r===c)continue;const f=A[r][c]/A[c][c];for(let k2=c;k2<n;k2++)A[r][k2]-=f*A[c][k2];B[r]-=f*B[c]}}
+  return B.map((b,i)=>b/A[i][i])}
 function cropPink(img,guide,force){
   const W=img.naturalWidth,H=img.naturalHeight;let x0=0,y0=0,x1=W,y1=H;
   if(guide){const m=0.18;x0=Math.max(0,(guide.x-m*guide.w)*W);y0=Math.max(0,(guide.y-m*guide.h)*H);x1=Math.min(W,(guide.x+guide.w*(1+m))*W);y1=Math.min(H,(guide.y+guide.h*(1+m))*H)}
@@ -496,7 +550,7 @@ function cropPink(img,guide,force){
 /* ---------- in-app camera with card outline, autofocus and auto-capture ---------- */
 let camStream=null,useNativeCam=false,camTimer=null,camBusy=false,camHist=[],camSharpMax=0;
 async function openCam(){
-  try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
+  try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}},audio:false})}
   catch(e){useNativeCam=true;toast('Camera view not available here. Tap Open camera again.');return}
   const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;$('cam-freeze').hidden=true;$('cam-frame').className='cam-frame';camStatus('Starting camera…');
   try{await v.play()}catch(e){}
@@ -542,13 +596,27 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   if(sharp<camSharpMax*0.8||sharp<8){camStatus('Focusing…');if(camHist.length===4)camFocus({x:g.x+g.w/2,y:g.y+g.h/2});return}
   camCapture(true);
 }
+function frameSharpness(c){const W=360,H=Math.round(W*c.height/c.width),t=document.createElement('canvas');t.width=W;t.height=H;const g=t.getContext('2d');g.drawImage(c,0,0,W,H);
+  const d=g.getImageData(Math.round(W*0.15),Math.round(H*0.2),Math.round(W*0.7),Math.round(H*0.6)).data,w=Math.round(W*0.7);let s=0,n=0;
+  for(let i=w*4+4;i<d.length;i+=4){const l=d[i]+d[i+1]+d[i+2],lx=d[i-4]+d[i-3]+d[i-2],ly=d[i-w*4]+d[i-w*4+1]+d[i-w*4+2];s+=(l-lx)*(l-lx)+(l-ly)*(l-ly);n++}return s/Math.max(1,n)}
+function grabFrame(v){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
 async function camCapture(auto){const v=$('cam-video');if(camBusy)return;if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
-  camBusy=true;clearInterval(camTimer);const guide=camGuide();
-  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
-  const fz=$('cam-freeze');fz.src=c.toDataURL('image/jpeg',0.8);fz.hidden=false;$('cam-frame').className='cam-frame got';camStatus(auto?'Got it! Card captured':'Picture taken');
-  const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.95));
-  await new Promise(r=>setTimeout(r,650));closeCam();
-  if(blob)handlePhoto(new File([blob],'photo.jpg',{type:'image/jpeg'}),guide)}
+  camBusy=true;clearInterval(camTimer);const guide=camGuide();camStatus('Focusing and taking picture…');
+  // freeze the preview right away
+  let first=grabFrame(v);const fz=$('cam-freeze');fz.src=first.toDataURL('image/jpeg',0.7);fz.hidden=false;$('cam-frame').className='cam-frame got';
+  let blob=null;
+  // Android: full-resolution still with the camera's own autofocus
+  const track=camStream&&camStream.getVideoTracks()[0];
+  if(track&&'ImageCapture' in window){try{const ic=new ImageCapture(track);blob=await Promise.race([ic.takePhoto(),new Promise((_,rej)=>setTimeout(()=>rej(),3500))])}catch(e){blob=null}}
+  // otherwise keep the sharpest of several video frames
+  if(!blob){let best=first,bs=frameSharpness(first);for(let i=0;i<6;i++){await new Promise(r=>setTimeout(r,110));if(!v.videoWidth)break;const c=grabFrame(v),sc=frameSharpness(c);if(sc>bs){bs=sc;best=c}}
+    blob=await new Promise(res=>best.toBlob(res,'image/jpeg',0.95))}
+  let file=blob?new File([blob],'photo.jpg',{type:blob.type||'image/jpeg'}):null,g2=guide;
+  // pull the card into the outline: straighten and size it to fit exactly, and show it there
+  if(file){try{const im=await loadImage(file);const wc=warpCard(im);if(wc){const fb=await new Promise(r=>wc.toBlob(r,'image/jpeg',0.95));if(fb){file=new File([fb],'card.jpg',{type:'image/jpeg'});g2=null;const fit=$('cam-fit');fit.src=URL.createObjectURL(fb);fit.hidden=false}}}catch(e){}}
+  camStatus(auto?'Got it! Card captured':'Picture taken');
+  await new Promise(r=>setTimeout(r,900));closeCam();$('cam-fit').hidden=true;
+  if(file)handlePhoto(file,g2)}
 $('cam-cancel').onclick=closeCam;
 $('cam-shot').onclick=()=>camCapture(false);
 $('cam-video').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();camFocus({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height})});
