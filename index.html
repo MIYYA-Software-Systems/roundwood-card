@@ -412,11 +412,11 @@ function parseCard(text){
   const low=new Set();const lines=text.split(/\n/).map(l=>{const lo=l.startsWith('\u0001');const t=l.replace(/\u0001/g,'').replace(/[|‘’`]/g,' ').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(]+/,'');if(lo&&t)low.add(t);return t}).filter(Boolean);
   const wordy=l=>{const t=l.replace(/\s/g,'');const w=(l.match(/[A-Za-z0-9()]{3,}/g)||[]).join('');return t.length>0&&w.length/t.length>=0.6};
   const out={contract:'',card:'',vendor:'',vname:'',own:'',comments:''};
-  const pats=[['vname',/^vend[o0]r\s*nam[e3]\s*[:;.]?\s*(.*)$/i],['vendor',/^vend[o0]r\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/^c[o0]ntract\s*[#H*]?\s*[:;.]?\s*(.*)$/i],
-    ['card',/^card\s*[#H*]?\s*[:;.]?\s*(.*)$/i],['own',/^[o0]wner\s*ship\s*[i1l]d\s*[:;.]?\s*(.*)$/i],['comments',/^c[o0]mm?ents?\s*[:;.]?\s*(.*)$/i]];
+  const pats=[['vname',/(?:^|\s)vend[o0]r\s*nam[e3]\s*[:;.]?\s*(.*)$/i],['vendor',/(?:^|\s)vend[o0]r\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/(?:^|\s)c[o0]ntract\s*[#H*]?\s*[:;.]?\s*(.*)$/i],
+    ['card',/(?:^|\s)card\s*[#H*]\s*[:;.]?\s*(.*)$/i],['own',/(?:^|\s)[o0]wner\s*ship\s*[i1l]d\s*[:;.]?\s*(.*)$/i],['comments',/(?:^|\s)c[o0]mm?ents?\s*[:;.]\s*(.*)$/i]];
   let inComments=false;const extra=[];
   for(const l of lines){let hit=false;
-    for(const [k,re] of pats){const m=l.match(re);if(m){out[k]=m[1].trim();hit=true;inComments=k==='comments';break}}
+    for(const [k,re] of pats){const m=l.match(re);if(m){out[k]=m[1].replace(/\b(smurfit|westrock)\b/ig,'').replace(/\([^)]*=[^)]*\)/g,'').trim();hit=true;inComments=k==='comments';break}}
     if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l)&&!low.has(l))extra.push(l);else inComments=false}}
   if(extra.length)out.comments=(out.comments+'\n'+extra.join('\n')).trim();
   const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
@@ -451,12 +451,13 @@ async function handlePhoto(file,guide){$('photo-pick').hidden=true;$('photo-btn'
 }
 async function processPhoto(file,guide){
   let img;try{img=await loadImage(file)}catch(x){step('st-bc','warn',x.message);step('st-ai','off','Reading printed details');return}
+  const orig=img;
   step('st-bc','run','Finding the card in the photo…');
   try{const c=cropCard(img,guide);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));if(blob){file=new File([blob],'card.jpg',{type:'image/jpeg'});img=await loadImage(file)}}catch(x){}
   $('snap-img').src=img.src;$('snap-result').scrollIntoView({behavior:'smooth',block:'start'});
   for(const k in F)setField(k,'',null);
   step('st-bc','run','Reading barcode…');step('st-ai','off','Reading printed details');
-  const bc=await readBarcode(img);
+  let bc=await readBarcode(img);if(!bc&&orig!==img)bc=await readBarcode(orig);
   if(bc){setField('card',bc.toUpperCase(),unsureBarcode?'Barcode was hard to read, please check':null);step('st-bc','ok','Barcode read: '+bc)}
   else step('st-bc','warn','Could not read the barcode. Type the Card # from under the bars.');
   renderPreview();
@@ -486,15 +487,42 @@ function afterRead(){
 }
 $('retake-btn').onclick=()=>{const p=$('photo-pick');p.hidden=false;$('photo-btn').setAttribute('aria-expanded','true');$('photo-btn').scrollIntoView({behavior:'smooth',block:'center'})};
 /* ---------- card crop: guide frame, then pink-card detection ---------- */
-function cropCard(img,guide){let c=null;try{c=warpCard(img)}catch(e){c=null}return c||cropPink(img,null,false)||cropPink(img,guide,true)||canvasFrom(img,2400,false)}
+function cropCard(img,guide){let c=null;try{c=warpCard(img)}catch(e){c=null}if(c)return deskew(c);
+  c=cropPink(img,null,false)||cropPink(img,guide,true)||canvasFrom(img,2400,false);c=deskew(c);
+  // second try on the straightened picture: often the card's edges can be found now
+  try{const w2=warpCard(Object.assign(c,{naturalWidth:c.width,naturalHeight:c.height}));if(w2)return w2}catch(e){}
+  return c}
+/* Straighten by the text: find the angle that makes printed lines level */
+function deskew(c){const W=Math.min(800,c.width),H=Math.round(W*c.height/c.width),t=document.createElement('canvas');t.width=W;t.height=H;const g=t.getContext('2d');g.drawImage(c,0,0,W,H);
+  const d=g.getImageData(0,0,W,H).data;let sum=0;const L=new Float32Array(W*H);for(let i=0,j=0;j<L.length;i+=4,j++){L[j]=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];sum+=L[j]}
+  const P=new Uint8Array(W*H);for(let i=0,j=0;j<P.length;i+=4,j++)P[j]=isPink(d[i],d[i+1],d[i+2])?1:0;
+  const pk=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&P[y*W+x]===1;
+  const nearPink=(x,y)=>(pk(x-6,y)&&pk(x+6,y))||(pk(x,y-6)&&pk(x,y+6));
+  // printed ink only: dark pixels sitting on the pink card (ignores hands, shadows and background)
+  const thr=sum/L.length-55,px=[];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(L[y*W+x]<thr&&nearPink(x,y))px.push(x-W/2,y-H/2);
+  if(px.length<200)return c;
+  let bestA=0,bestV=-1;for(let deg=-10;deg<=10;deg+=0.25){const th=deg*Math.PI/180,cs=Math.cos(th),sn=Math.sin(th),bins=new Float32Array(H*2);
+    for(let i=0;i<px.length;i+=2){const yy=Math.round(px[i+1]*cs-px[i]*sn+H);if(yy>=0&&yy<bins.length)bins[yy]++}
+    let v=0;for(let i=1;i<bins.length;i++){const df=bins[i]-bins[i-1];v+=df*df}if(v>bestV){bestV=v;bestA=th}}
+  if(Math.abs(bestA)<0.6*Math.PI/180)return c;
+  const cs=Math.abs(Math.cos(bestA)),sn=Math.abs(Math.sin(bestA)),nw=Math.round(c.width*cs+c.height*sn),nh=Math.round(c.width*sn+c.height*cs);
+  const o=document.createElement('canvas');o.width=nw;o.height=nh;const og=o.getContext('2d');og.fillStyle='#fff';og.fillRect(0,0,nw,nh);og.translate(nw/2,nh/2);og.rotate(-bestA);og.drawImage(c,-c.width/2,-c.height/2);
+  // trim the white corners the rotation added
+  const cw=Math.round(c.width*cs-c.height*sn),ch=Math.round(c.height*cs-c.width*sn);if(cw<c.width*0.6||ch<c.height*0.6)return o;
+  const f=document.createElement('canvas');f.width=cw;f.height=ch;f.getContext('2d').drawImage(o,(nw-cw)/2,(nh-ch)/2,cw,ch,0,0,cw,ch);return f}
 /* Find the pink card's four corners and straighten it into an exact card-shaped image (85.6 x 54 mm) */
 const CARD_W=1800,CARD_H=Math.round(1800/1.585);
-function isPink(r,g,b){return r>105&&r-g>20&&r-b>6&&g<238}
+function isPink(r,g,b){return r>150&&r-g>=20&&r-g<=115&&r-b>=10&&r+g+b>400}
 function warpCard(img){
   const W0=img.naturalWidth,H0=img.naturalHeight,sw=Math.min(520,W0),k=W0/sw,sh=Math.round(H0/k);
   const t=document.createElement('canvas');t.width=sw;t.height=sh;const tg=t.getContext('2d');tg.drawImage(img,0,0,sw,sh);const d=tg.getImageData(0,0,sw,sh).data;
-  const m=new Uint8Array(sw*sh);for(let i=0,j=0;i<m.length;i++,j+=4)m[i]=isPink(d[j],d[j+1],d[j+2])?1:0;
-  // close small gaps (text, barcode) inside the card: fill each row between its first and last pink run when the span is mostly pink
+  let m=new Uint8Array(sw*sh);for(let i=0,j=0;i<m.length;i++,j+=4)m[i]=isPink(d[j],d[j+1],d[j+2])?1:0;
+  // close text/barcode holes, then cut thin bridges to fingers or background
+  const morph=(src,r,dil)=>{const o=new Uint8Array(src.length),tmp=new Uint8Array(src.length);
+    for(let y=0;y<sh;y++){for(let x=0;x<sw;x++){let v=dil?0:1;for(let dx=-r;dx<=r;dx++){const xx=x+dx;const s2=(xx<0||xx>=sw)?(dil?0:1):src[y*sw+xx];if(dil?s2:!s2){v=dil?1:0;break}}tmp[y*sw+x]=v}}
+    for(let y=0;y<sh;y++){for(let x=0;x<sw;x++){let v=dil?0:1;for(let dy=-r;dy<=r;dy++){const yy=y+dy;const s2=(yy<0||yy>=sh)?(dil?0:1):tmp[yy*sw+x];if(dil?s2:!s2){v=dil?1:0;break}}o[y*sw+x]=v}}return o};
+  m=morph(morph(m,4,true),4,false);   // close
+  m=morph(morph(m,5,false),5,true);   // open
   const lab=new Int32Array(sw*sh);let best=0,bestN=0,cur=0;const st=[];
   for(let i=0;i<m.length;i++){if(!m[i]||lab[i])continue;cur++;let n=0;st.push(i);lab[i]=cur;
     while(st.length){const q=st.pop();n++;const x=q%sw,y=(q/sw)|0;
@@ -502,19 +530,26 @@ function warpCard(img){
       if(y>0&&m[q-sw]&&!lab[q-sw]){lab[q-sw]=cur;st.push(q-sw)}if(y<sh-1&&m[q+sw]&&!lab[q+sw]){lab[q+sw]=cur;st.push(q+sw)}}
     if(n>bestN){bestN=n;best=cur}}
   if(bestN<sw*sh*0.05)return null;
-  // corners = extreme points of the biggest pink region
-  let tl=[0,0,1e9],tr=[0,0,-1e9],bl=[0,0,1e9],br=[0,0,-1e9];
-  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){if(lab[y*sw+x]!==best)continue;const a=x+y,b=x-y;
-    if(a<tl[2])tl=[x,y,a];if(a>br[2])br=[x,y,a];if(b>tr[2])tr=[x,y,b];if(b<bl[2])bl=[x,y,b]}
-  let q=[tl,tr,br,bl].map(p=>[p[0]*k,p[1]*k]);
+  // boundary points of the card region
+  const pts=[];for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){const i=y*sw+x;if(lab[i]!==best)continue;
+    if(x===0||y===0||x===sw-1||y===sh-1||lab[i-1]!==best||lab[i+1]!==best||lab[i-sw]!==best||lab[i+sw]!==best)pts.push([x,y])}
+  // card cut off by the photo edge: corners unknown, let the text-straightening path handle it
+  const onEdge=pts.filter(([x,y])=>x<=1||y<=1||x>=sw-2||y>=sh-2).length;if(onEdge>pts.length*0.12)return null;
+  // tightest rotated rectangle gives the card's tilt
+  let bestA=1e18,bestT=0;for(let deg=-45;deg<45;deg+=0.5){const th=deg*Math.PI/180,c=Math.cos(th),sn=Math.sin(th);let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
+    for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v}const A=(u1-u0)*(v1-v0);if(A<bestA){bestA=A;bestT=th}}
+  const c=Math.cos(bestT),sn=Math.sin(bestT);let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v}
+  const back=(u,v)=>[u*c-v*sn,u*sn+v*c];
+  const rect=[back(u0,v0),back(u1,v0),back(u1,v1),back(u0,v1)];
+  // refine each corner toward the real card corner (handles camera angle), but never far from the rectangle
+  const diag=Math.hypot(u1-u0,v1-v0);
+  const corner=(sx,sy,rc)=>{let bp=null,bs=-1e18;for(const [x,y] of pts){const u=x*c+y*sn,v=-x*sn+y*c;const sc2=sx*u+sy*v;if(sc2>bs){bs=sc2;bp=[x,y]}}
+    return Math.hypot(bp[0]-rc[0],bp[1]-rc[1])<diag*0.12?bp:rc};
+  let q=[corner(-1,-1,rect[0]),corner(1,-1,rect[1]),corner(1,1,rect[2]),corner(-1,1,rect[3])].map(p=>[p[0]*k,p[1]*k]);
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-  const top=dist(q[0],q[1]),left=dist(q[0],q[3]);
-  if(top<20||left<20)return null;
-  // a card held upright (tall) gets turned sideways so the long edge is horizontal
+  const top=dist(q[0],q[1]),left=dist(q[0],q[3]);if(top<20||left<20)return null;
   if(left>top*1.15)q=[q[3],q[0],q[1],q[2]];
-  // sanity: quad area should match the region size and look like a card
-  const area=Math.abs((q[0][0]*q[1][1]-q[1][0]*q[0][1])+(q[1][0]*q[2][1]-q[2][0]*q[1][1])+(q[2][0]*q[3][1]-q[3][0]*q[2][1])+(q[3][0]*q[0][1]-q[0][0]*q[3][1]))/2;
-  if(area<bestN*k*k*0.75||area>bestN*k*k*1.6)return null;
+  {const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;q=q.map(([x,y])=>[cx+(x-cx)*1.025,cy+(y-cy)*1.025])}
   const Hm=homography([[0,0],[CARD_W,0],[CARD_W,CARD_H],[0,CARD_H]],q);if(!Hm)return null;
   const sc=document.createElement('canvas');sc.width=W0;sc.height=H0;const sg=sc.getContext('2d');sg.drawImage(img,0,0);const src=sg.getImageData(0,0,W0,H0).data;
   const out=document.createElement('canvas');out.width=CARD_W;out.height=CARD_H;const og=out.getContext('2d');const od=og.createImageData(CARD_W,CARD_H);const o=od.data;
@@ -522,7 +557,7 @@ function warpCard(img){
     const x0=Math.floor(sx),y0=Math.floor(sy),fx=sx-x0,fy=sy-y0,oi=(y*CARD_W+x)*4;
     if(x0<0||y0<0||x0>=W0-1||y0>=H0-1){o[oi]=o[oi+1]=o[oi+2]=255;o[oi+3]=255;continue}
     const i00=(y0*W0+x0)*4,i10=i00+4,i01=i00+W0*4,i11=i01+4;
-    for(let c=0;c<3;c++)o[oi+c]=(src[i00+c]*(1-fx)+src[i10+c]*fx)*(1-fy)+(src[i01+c]*(1-fx)+src[i11+c]*fx)*fy;o[oi+3]=255}
+    for(let ch=0;ch<3;ch++)o[oi+ch]=(src[i00+ch]*(1-fx)+src[i10+ch]*fx)*(1-fy)+(src[i01+ch]*(1-fx)+src[i11+ch]*fx)*fy;o[oi+3]=255}
   og.putImageData(od,0,0);return out;
 }
 function homography(from,to){const A=[],B=[];for(let i=0;i<4;i++){const [x,y]=from[i],[u,v]=to[i];A.push([x,y,1,0,0,0,-u*x,-u*y]);B.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);B.push(v)}
@@ -586,7 +621,7 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   const fill=inP/Math.max(1,inN),spill=outP/Math.max(1,outN);sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.995,sharp);
   const fr=$('cam-frame');
   if(fill<0.35){fr.classList.remove('ready');camHist=[];camStatus(fill<0.08?'Point the camera at the pink card':'Move closer to the card');return}
-  if(spill>0.45){fr.classList.remove('ready');camHist=[];camStatus('Move back a little');return}
+  if(spill>0.12){fr.classList.remove('ready');camHist=[];camStatus('Move back so the whole card is inside the frame');return}
   if(fill<0.55){fr.classList.remove('ready');camHist=[];camStatus('Move a little closer');return}
   const box=[sx0,sy0,sx1,sy1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
   fr.classList.add('ready');
