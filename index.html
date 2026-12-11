@@ -243,7 +243,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
   </form>
   </div>
 </main>
-<footer class="foot">© 2026 MIYYA Software Systems · version 10</footer>
+<footer class="foot">© 2026 MIYYA Software Systems · version 11</footer>
 </div>
 
 <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-label="Card for scanning">
@@ -685,7 +685,9 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   const now=Date.now();
   // look at everything visible on screen and find the pink card anywhere in it
   const g=camGuide(),vw=v.videoWidth,vh=v.videoHeight;
-  const rx=Math.max(0,g.vx*vw),ry=Math.max(0,g.vy*vh),rw=Math.min(vw-rx,g.vw*vw),rh=Math.min(vh-ry,g.vh*vh);
+  // only look inside the card outline (plus a small margin), so things around it are ignored
+  const mg=0.1*g.w*vw,vx0=Math.max(0,g.vx*vw),vy0=Math.max(0,g.vy*vh),vx1=Math.min(vw,(g.vx+g.vw)*vw),vy1=Math.min(vh,(g.vy+g.vh)*vh);
+  const rx=Math.max(vx0,g.x*vw-mg),ry=Math.max(vy0,g.y*vh-mg),rw=Math.min(vx1,(g.x+g.w)*vw+mg)-rx,rh=Math.min(vy1,(g.y+g.h)*vh+mg)-ry;
   const W=160,H=Math.max(40,Math.round(W*rh/rw));camCan.width=W;camCan.height=H;const cx=camCan.getContext('2d',{willReadFrequently:true});cx.drawImage(v,rx,ry,rw,rh,0,0,W,H);
   const d=cx.getImageData(0,0,W,H).data,N=W*H,m=pinkMask(d,N,true);
   // largest connected pink area
@@ -704,7 +706,7 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
     if(camSeenAt&&now-camSeenAt>7000)camStatus(t+'. Or tap the white button');};
   if(!best||best.cnt<N*0.03){camBox(null);camSeenAt=0;camBoxN=null;return no('Point the camera at the pink card')}
   if(!camSeenAt)camSeenAt=now;
-  camBox(best,g,W,H);
+  camBox(best,[rx,ry,rw,rh],W,H);
   // where the card is in the full camera picture (0..1), for the barcode scan and the photo
   const pad=0.06*(best.x1-best.x0+best.y1-best.y0)/2;
   camBoxN=[(rx+(best.x0-pad)/W*rw)/vw,(ry+(best.y0-pad)/H*rh)/vh,((best.x1-best.x0+1+2*pad)/W*rw)/vw,((best.y1-best.y0+1+2*pad)/H*rh)/vh];
@@ -716,8 +718,8 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.99,sharp);
   const bw=best.x1-best.x0+1,bh=best.y1-best.y0+1;
   const edge=best.x0<=1||best.y0<=1||best.x1>=W-2||best.y1>=H-2;
-  if(edge)return no('Move back so the whole card shows');
-  const fw=g.w/g.vw*W; // outline width in this grid
+  if(edge)return no('Move back so the whole card fits in the outline');
+  const fw=g.w*vw/rw*W; // outline width in this grid
   const big=Math.max(bw,bh);
   if(big<fw*0.45)return no('Move closer to the card');
   if(big<fw*0.66)return no('A little closer');
@@ -736,10 +738,14 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
   camCapture(true);
 }
 // green box around the card the camera found
-function camBox(b,g,W,H){const el=$('cam-box');if(!el)return;if(!b){el.hidden=true;return}
-  const v=$('cam-video'),r=v.getBoundingClientRect(),c=$('cam').getBoundingClientRect();
-  el.style.left=(r.left-c.left+b.x0/W*r.width)+'px';el.style.top=(r.top-c.top+b.y0/H*r.height)+'px';
-  el.style.width=((b.x1-b.x0+1)/W*r.width)+'px';el.style.height=((b.y1-b.y0+1)/H*r.height)+'px';el.hidden=false}
+function camBox(b,reg,W,H){const el=$('cam-box');if(!el)return;if(!b){el.hidden=true;return}
+  // grid -> camera pixels -> screen, then kept inside the card outline
+  const v=$('cam-video'),r=v.getBoundingClientRect(),c=$('cam').getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect(),vw=v.videoWidth,vh=v.videoHeight;
+  const s=Math.max(r.width/vw,r.height/vh),ox=r.left+(r.width-vw*s)/2,oy=r.top+(r.height-vh*s)/2;
+  const sx=x=>ox+(reg[0]+x/W*reg[2])*s,sy=y=>oy+(reg[1]+y/H*reg[3])*s;
+  const L=Math.max(f.left,sx(b.x0)),T=Math.max(f.top,sy(b.y0)),R=Math.min(f.right,sx(b.x1+1)),B=Math.min(f.bottom,sy(b.y1+1));
+  if(R-L<8||B-T<8){el.hidden=true;return}
+  el.style.left=(L-c.left)+'px';el.style.top=(T-c.top)+'px';el.style.width=(R-L)+'px';el.style.height=(B-T)+'px';el.hidden=false}
 const shCan=document.createElement('canvas');
 function frameSharpness(src){const [sw,sh]=srcSize(src);const W=360,H=Math.max(1,Math.round(W*sh/sw)),t=shCan;t.width=W;t.height=H;const g=t.getContext('2d',{willReadFrequently:true});g.drawImage(src,0,0,W,H);
   const d=g.getImageData(Math.round(W*0.15),Math.round(H*0.2),Math.round(W*0.7),Math.round(H*0.6)).data,w=Math.round(W*0.7);let s=0,n=0;
