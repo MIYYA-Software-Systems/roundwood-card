@@ -23,7 +23,10 @@ pre,rest=src[:i],src[i:]
 pre=pre.replace('<meta name="claude:viewport-fit-sides" content="cover">\n','')
 rest=rest.replace('<span class="co">Smurfit Westrock</span>','<span class="co">Mill roundwood card</span>')
 assert 'Smurfit' not in rest and 'Westrock' not in rest
-rest=rest.replace('<script src="https://cdn.jsdelivr.net/npm/@zxing','<script src="vendor/tesseract/tesseract.min.js" defer></script>\n<script src="https://cdn.jsdelivr.net/npm/@zxing',1)
-sw="\n<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>\n"
+# barcode reader and text reader are served from this site, so they work offline and never depend on another server
+zx='<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" async></script>'
+assert zx in rest
+rest=rest.replace(zx,'<script src="vendor/zxing/zxing.min.js" async></script>\n<script src="vendor/tesseract/tesseract.min.js" defer></script>',1)
+sw="\n<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}))}</script>\n"
 open(out,'w').write(head+pre+'\n</head>\n<body>'+rest+sw+'</body>\n</html>\n')
 print('wrote',out)

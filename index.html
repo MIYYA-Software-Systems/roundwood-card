@@ -209,6 +209,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
       <div class="btn pickbtn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Open camera</span><input type="file" id="photo" accept="image/*" capture="environment" aria-label="Open camera"></div>
       <div class="btn ghost pickbtn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg><span>Choose from photos</span><input type="file" id="photo-lib" accept="image/*" aria-label="Choose from photos"></div>
     </div>
+    <p class="note small" id="cam-note" hidden></p>
     <p class="lede small">Lay the card flat in good light and fill the frame.</p>
     <div id="snap-result" hidden>
       <img id="snap-img" alt="Photo of the card">
@@ -242,7 +243,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
   </form>
   </div>
 </main>
-<footer class="foot">© 2026 MIYYA Software Systems</footer>
+<footer class="foot">© 2026 MIYYA Software Systems · version 10</footer>
 </div>
 
 <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-label="Card for scanning">
@@ -270,7 +271,7 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
   <video id="cam-video" playsinline muted autoplay></video>
   <div class="cam-shade"><div class="cam-frame" id="cam-frame"><span class="cam-c tl"></span><span class="cam-c tr"></span><span class="cam-c bl"></span><span class="cam-c br"></span><img class="cam-fit" id="cam-fit" alt="" hidden></div></div>
   <div class="cam-box" id="cam-box" hidden></div>
-  <p class="cam-tip">Point the camera at the pink card. It takes the picture by itself and fits the card in the frame.</p>
+  <p class="cam-tip">Point the camera at the pink card and keep fingers off the barcode. It reads the barcode and takes the picture by itself.</p>
   <p class="cam-status" id="cam-status" aria-live="polite">Starting camera…</p>
   <img class="cam-freeze" id="cam-freeze" alt="" hidden>
   <div class="cam-bar">
@@ -281,8 +282,8 @@ input.check,textarea.check{border-color:var(--warn);background:var(--warn-bg)}
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="vendor/zxing/zxing.min.js" async></script>
 <script src="vendor/tesseract/tesseract.min.js" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" async></script>
 <script>
 /* ---------- Code 128 (B with C for digit runs) ---------- */
 const C128=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
@@ -379,19 +380,31 @@ Object.values(F).forEach(id=>$(id).addEventListener('input',e=>{e.target.classLi
 function loadImage(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>res(img);img.onerror=()=>rej(new Error('That file could not be opened as a picture.'));img.src=URL.createObjectURL(file)})}
 function canvasFrom(img,maxW,rot){const s=Math.min(1,maxW/Math.max(img.naturalWidth,img.naturalHeight));const w=Math.round(img.naturalWidth*s),h=Math.round(img.naturalHeight*s);
   const c=document.createElement('canvas');const g=c.getContext('2d');if(rot){c.width=h;c.height=w;g.translate(h,0);g.rotate(Math.PI/2)}else{c.width=w;c.height=h}g.drawImage(img,0,0,w,h);return c}
-let unsureBarcode=false;
-async function readBarcode(img){unsureBarcode=false;
-  if('BarcodeDetector' in window){try{const d=new BarcodeDetector({formats:['code_128']});const r=await d.detect(img);if(r[0])return r[0].rawValue}catch(e){}}
-  if(!window.ZXing)return null;
-  const hints=new Map();hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]);hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
-  const reader=new ZXing.MultiFormatReader();reader.setHints(hints);
-  const votes={};
-  for(const [w,rot] of [[800,false],[1200,false],[2000,false],[1600,false],[1200,true]]){
-    try{const c=canvasFrom(img,w,rot);const src=new ZXing.HTMLCanvasElementLuminanceSource(c);const r=reader.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src)));if(r){const t=r.getText();votes[t]=(votes[t]||0)+1;if(votes[t]>=2)return t}}catch(e){}
-  }
-  const best=Object.keys(votes)[0];if(best){unsureBarcode=true;return best}
-  return null;
-}
+let unsureBarcode=false,bcDet=null,zxR=null;
+/* Barcode reading. Android Chrome has a built-in reader (BarcodeDetector); iPhone and others use ZXing.
+   Small barcodes are enlarged before reading: ZXing needs about 2.5 screen pixels per bar. */
+function srcSize(s){return s.videoWidth?[s.videoWidth,s.videoHeight]:s.naturalWidth?[s.naturalWidth,s.naturalHeight]:[s.width,s.height]}
+function getDet(){if(bcDet===null){bcDet=false;try{if('BarcodeDetector' in window)bcDet=new BarcodeDetector({formats:['code_128']})}catch(e){}}return bcDet}
+function waitZX(ms){return new Promise(r=>{const t0=Date.now();(function w(){if(window.ZXing||Date.now()-t0>ms)return r(!!window.ZXing);setTimeout(w,150)})()})}
+function zxDecode(c){if(!window.ZXing)return null;
+  if(!zxR){const h=new Map();h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]);h.set(ZXing.DecodeHintType.TRY_HARDER,true);zxR=new ZXing.MultiFormatReader();zxR.setHints(h)}
+  for(const B of [ZXing.HybridBinarizer,ZXing.GlobalHistogramBinarizer]){try{const t=zxR.decode(new ZXing.BinaryBitmap(new B(new ZXing.HTMLCanvasElementLuminanceSource(c)))).getText();if(t)return t}catch(e){}}
+  return null}
+/* copy part of a picture (box = [x,y,w,h] in its pixels, or the whole picture) so its longer side is `size` px */
+function region(src,box,size,rot){const [W,H]=srcSize(src);const [bx,by,bw,bh]=box||[0,0,W,H];const k=size/Math.max(bw,bh),w=Math.max(1,Math.round(bw*k)),h=Math.max(1,Math.round(bh*k));
+  const c=document.createElement('canvas'),g=c.getContext('2d');if(rot){c.width=h;c.height=w}else{c.width=w;c.height=h}
+  g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';if(rot){g.translate(h,0);g.rotate(Math.PI/2)}g.drawImage(src,bx,by,bw,bh,0,0,w,h);return c}
+function clampBox(src,box){if(!box)return null;const [W,H]=srcSize(src);const x=Math.max(0,box[0]),y=Math.max(0,box[1]),x1=Math.min(W,box[0]+box[2]),y1=Math.min(H,box[1]+box[3]);return x1-x>20&&y1-y>20?[x,y,x1-x,y1-y]:null}
+async function readBarcode(img,box){unsureBarcode=false;box=clampBox(img,box);
+  const det=getDet();if(det){try{const r=await det.detect(box?region(img,box,Math.max(box[2],box[3])):img);if(r[0]&&r[0].rawValue)return r[0].rawValue}catch(e){}}
+  if(!window.ZXing)await waitZX(5000);if(!window.ZXing)return null;
+  const [W,H]=srcSize(img),L=box?Math.max(box[2],box[3]):Math.max(W,H),votes={};let first=null;
+  for(const [size,rot] of [[1600,false],[2200,false],[1200,false],[2800,false],[1800,true]]){
+    if(size>L*3.2&&size>1200)continue;
+    const t=zxDecode(region(img,box,size,rot));await new Promise(r=>setTimeout(r,0));
+    if(t){votes[t]=(votes[t]||0)+1;first=first||t;if(votes[t]>=2)return t}}
+  if(first){unsureBarcode=true;return first}
+  return null}
 const AI_PROMPT=`This photo shows a pink plastic "Roundwood Purchase" card used by log trucks at a paper mill scale house. Read the printed text exactly as printed.
 Reply with only one JSON object with these string fields:
 {"is_card": true or false, "contract": "", "card": "", "vendor": "", "vname": "", "own": "", "comments": "", "unsure": []}
@@ -416,24 +429,30 @@ function parseCard(text){
   const out={contract:'',card:'',vendor:'',vname:'',own:'',comments:''};
   const pats=[['vname',/(?:^|\s)vend[o0]r\s*nam[e3]\s*[:;.]?\s*(.*)$/i],['vendor',/(?:^|\s)vend[o0]r\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/(?:^|\s)c[o0]ntract\s*[#H*]?\s*[:;.]?\s*(.*)$/i],
     ['card',/(?:^|\s)card\s*[#H*]\s*[:;.]?\s*(.*)$/i],['own',/(?:^|\s)[o0]wner\s*ship\s*[i1l]d\s*[:;.]?\s*(.*)$/i],['comments',/(?:^|\s)c[o0]mm?ents?\s*[:;.]\s*(.*)$/i]];
+  // labels with their first letters hidden (a thumb over the card edge, or cut off by the photo)
+  const tails=[['vname',/(?:^|[^A-Za-z])(?:[a-z]{0,3}r\s*)?nam[e3]\s*[:;.]\s*(.*)$/i],['vendor',/(?:^|\s|[^A-Za-z])(?:nd[o0]r|d[o0]r)\s*[#H*]\s*[:;.]?\s*(.*)$/i],['contract',/(?:ntract|tract|ract)\s*[#H*]\s*[:;.]?\s*(.*)$/i],
+    ['card',/(?:^|[^A-Za-z])(?:ard|rd)\s*[#H*]\s*[:;.]?\s*(.*)$/i],['own',/(?:ship|hip)\s*[i1l]d\s*[:;.]?\s*(.*)$/i],['comments',/(?:ments?|ents?|nts)\s*[:;.]\s*(.*)$/i]];
   let inComments=false;const extra=[];
   for(const l of lines){let hit=false;
-    for(const [k,re] of pats){const m=l.match(re);if(m){out[k]=m[1].replace(/\b(smurfit|westrock)\b/ig,'').replace(/\([^)]*=[^)]*\)/g,'').trim();hit=true;inComments=k==='comments';break}}
+    for(const [k,re] of pats.concat(tails.filter(([k])=>!out[k]))){const m=l.match(re);if(m&&(!out[k]||pats.some(p=>p[1]===re))){out[k]=m[1].replace(/\b(smurfit|westrock)\b/ig,'').replace(/\([^)]*=[^)]*\)/g,'').trim();hit=true;inComments=k==='comments';break}}
     if(!hit&&inComments){if(/^[\W_]*$/.test(l)||/[|lI1]{6,}/.test(l)||l.replace(/\s/g,'').toUpperCase()===out.card.replace(/\s/g,'').toUpperCase())inComments=false;else if(extra.length<2&&wordy(l)&&!low.has(l))extra.push(l);else inComments=false}}
   if(extra.length)out.comments=(out.comments+'\n'+extra.join('\n')).trim();
   const digits=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[^0-9]/g,'');
   const firstNum=v=>{const m=v.match(/[0-9OoIl|]{4,}/);return m?digits(m[0]):digits(v)};
   out.contract=firstNum(out.contract);out.vendor=firstNum(out.vendor);
-  {const t=out.card.toUpperCase().split(/\s+/).filter(Boolean);out.card=t[0]||'';if(t[1]&&/^[A-Z0-9]{3,8}$/.test(t[1])&&/\d/.test(t[1])&&/\d/.test(t[0]))out.card+=' '+t[1];}out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
+  {const t=out.card.toUpperCase().split(/\s+/).filter(Boolean);const fixO=x=>x.replace(/^(.*?)([O0-9]*\d)$/,(m,a,b)=>a+b.replace(/O/g,'0'));out.card=fixO(t[0]||'');if(t[1]&&/^[A-Z0-9]{3,8}$/.test(t[1])&&/\d/.test(t[1])&&/\d/.test(t[0]))out.card+=' '+fixO(t[1]);}out.vname=out.vname.replace(/[^A-Za-z0-9&.,'() -]/g,'').trim();out.own=out.own.replace(/[^A-Za-z0-9-]/g,'').toUpperCase();out.vname=out.vname.toUpperCase();
   return out;
 }
-async function ocrDetails(img,bc){
+async function ocrDetails(img,bc,orig){
   step('st-ai','run','Getting text reader ready… (first time takes a moment)');
   try{const w=await getOcr();
-    const readOnce=async(rot,alt)=>{const {data}=await w.recognize(ocrCanvas(img,rot,alt));const txt=Array.isArray(data.lines)&&data.lines.length?data.lines.map(l=>(l.confidence<70?'\u0001':'')+String(l.text||'').replace(/\n/g,' ')).join('\n'):(data.text||'');return parseCard(txt)};
+    const readOnce=async(rot,alt,src)=>{const {data}=await w.recognize(ocrCanvas(src||img,rot,alt));const txt=Array.isArray(data.lines)&&data.lines.length?data.lines.map(l=>(l.confidence<70?'\u0001':'')+String(l.text||'').replace(/\n/g,' ')).join('\n'):(data.text||'');return parseCard(txt)};
     const score=r=>['contract','vendor','vname','own','comments','card'].filter(k=>r[k]).length;
     let r=await readOnce(false),rot=false;if(score(r)<3){step('st-ai','run','Card may be upside down, trying again…');const r2=await readOnce(true);if(score(r2)>score(r)){r=r2;rot=true}}
     if(score(r)<6&&score(r)>=2){step('st-ai','run','Taking a closer look at the missing details…');const r3=await readOnce(rot,true);for(const k in r)if(!r[k]&&r3[k])r[k]=r3[k]}
+    // straightening the card can go wrong on odd photos: read the photo as it was taken too
+    if(score(r)<5&&orig&&orig!==img){step('st-ai','run','Reading the original photo…');let r4=await readOnce(false,false,orig);if(score(r4)<3){const r5=await readOnce(true,false,orig);if(score(r5)>score(r4))r4=r5}
+      if(score(r4)>score(r)){const keep=r;r=r4;for(const k in r)if(!r[k]&&keep[k])r[k]=keep[k]}else for(const k in r)if(!r[k]&&r4[k])r[k]=r4[k]}
     const found=['contract','vendor','vname','own','comments'].filter(k=>r[k]);
     if(!found.length){step('st-ai','warn','Could not read the printed details. Try a closer, sharper photo, or type them in.');return}
     for(const k of ['contract','vendor','vname','own','comments'])setField(k,r[k],r[k]?'Read from photo, please check':'Not found on photo, please type it');
@@ -447,23 +466,30 @@ let sampleFn=null,snapCtl=null;
 $('snap-cancel').onclick=()=>snapCtl&&snapCtl.abort();
 $('photo-btn').onclick=()=>{const p=$('photo-pick');p.hidden=!p.hidden;$('photo-btn').setAttribute('aria-expanded',!p.hidden)};
 async function onPhoto(e){const file=e.target.files&&e.target.files[0];e.target.value='';if(file)await handlePhoto(file,null)}
-async function handlePhoto(file,guide){$('photo-pick').hidden=true;$('photo-btn').setAttribute('aria-expanded','false');
+async function handlePhoto(file,guide,extra){$('photo-pick').hidden=true;$('photo-btn').setAttribute('aria-expanded','false');
   $('snap-result').hidden=false;$('issue-err').hidden=true;$('retake').hidden=true;
-  try{await processPhoto(file,guide)}finally{afterRead()}
+  try{await processPhoto(file,guide,extra||{})}finally{afterRead()}
 }
-async function processPhoto(file,guide){
+async function processPhoto(file,guide,extra){
   let img;try{img=await loadImage(file)}catch(x){step('st-bc','warn',x.message);step('st-ai','off','Reading printed details');return}
   const orig=img;
   step('st-bc','run','Finding the card in the photo…');
-  try{const c=cropCard(img,guide);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));if(blob){file=new File([blob],'card.jpg',{type:'image/jpeg'});img=await loadImage(file)}}catch(x){}
+  // the in-app camera already straightened the card: cropping it again only blurs it
+  if(!extra.warped)try{const c=cropCard(img,guide);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));if(blob){file=new File([blob],'card.jpg',{type:'image/jpeg'});img=await loadImage(file)}}catch(x){}
   $('snap-img').src=img.src;$('snap-result').scrollIntoView({behavior:'smooth',block:'start'});
   for(const k in F)setField(k,'',null);
   step('st-bc','run','Reading barcode…');step('st-ai','off','Reading printed details');
-  let bc=await readBarcode(img);if(!bc&&orig!==img)bc=await readBarcode(orig);
+  let bc=null;
+  if(extra.liveBC&&!extra.liveUnsure){bc=extra.liveBC;unsureBarcode=false}
+  if(!bc)bc=await readBarcode(img);
+  if(!bc&&orig!==img)bc=await readBarcode(orig);
+  // still nothing: try the full-size camera picture, zoomed in on where the card was
+  if(!bc&&extra.orig){try{const o=await loadImage(extra.orig);const [W,H]=srcSize(o);const b=extra.box;bc=await readBarcode(o,b?[b[0]*W,b[1]*H,b[2]*W,b[3]*H]:null)}catch(x){}}
+  if(!bc&&extra.liveBC){bc=extra.liveBC;unsureBarcode=true}
   if(bc){setField('card',bc.toUpperCase(),unsureBarcode?'Barcode was hard to read, please check':null);step('st-bc','ok','Barcode read: '+bc)}
   else step('st-bc','warn','Could not read the barcode. Type the Card # from under the bars.');
   renderPreview();
-  if(!sampleFn&&window.Tesseract){await ocrDetails(img,bc);return}
+  if(!sampleFn&&window.Tesseract){await ocrDetails(img,bc,orig);return}
   if(!sampleFn){step('st-ai','off','Reading printed details is not available here. Type them in below.');if(!bc)setField('card','', 'Type the number printed under the barcode');return}
   step('st-ai','run','Reading printed details… (can take up to a minute)');snapCtl=new AbortController();$('snap-cancel').hidden=false;
   try{
@@ -615,16 +641,26 @@ function cropPink(img,guide,force){
   const out=document.createElement('canvas');const scale=Math.max(1,1800/cw);out.width=Math.round(cw*scale);out.height=Math.round(ch*scale);
   const og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(img,cx,cy,cw,ch,0,0,out.width,out.height);return out;
 }
-/* ---------- in-app camera with card outline, autofocus and auto-capture ---------- */
-let camStream=null,useNativeCam=false,camTimer=null,camBusy=false,camHist=[],camSharpMax=0;
+/* ---------- in-app camera with card outline, autofocus, live barcode scan and auto-capture ---------- */
+let camStream=null,useNativeCam=false,camTimer=null,camBusy=false,camHist=[],camSharpMax=0,camReadyAt=0,camSeenAt=0,camBoxN=null,camLive=null,camScanBusy=false,camLastScan=0,camOpenAt=0,camBad=0;
+const inAppView=/\bwv\b|; wv\)|FBAN|FBAV|Instagram|Line\/|Claude/i.test(navigator.userAgent);
+function camHelp(msg){const n=$('cam-note');if(!n)return toast(msg);n.innerHTML=msg;n.hidden=false}
 async function openCam(){
+  if(camStream)return;
+  let err=null;
   try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}},audio:false})}
-  catch(e){useNativeCam=true;toast('Camera view not available here. Tap Open camera again.');return}
-  const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;$('cam-freeze').hidden=true;$('cam-frame').className='cam-frame';camStatus('Starting camera…');
+  catch(e){err=e;try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});err=null}catch(e2){}}
+  if(!camStream){useNativeCam=true;const n=err&&err.name;
+    if(n==='NotAllowedError'||n==='SecurityError')camHelp(inAppView?'<b>The camera is blocked in this app’s built-in viewer.</b> Open this page in Safari or Chrome to use the auto-camera, or tap <b>Open camera</b> again for the phone’s own camera.':'<b>Camera permission is off for this site.</b> Allow the camera in your browser’s site settings, or tap <b>Open camera</b> again to use the phone’s own camera.');
+    else camHelp('<b>The live camera could not start here.</b> Tap <b>Open camera</b> again to use the phone’s own camera, or open this page in Safari or Chrome.');
+    return}
+  const n=$('cam-note');if(n)n.hidden=true;
+  const v=$('cam-video');v.srcObject=camStream;$('cam').hidden=false;$('cam-freeze').hidden=true;$('cam-fit').hidden=true;$('cam-frame').className='cam-frame';camStatus('Starting camera…');
   try{await v.play()}catch(e){}
-  camFocus();camHist=[];camSharpMax=0;camBusy=false;clearInterval(camTimer);camTimer=setInterval(camCheck,220);
+  camFocus();camHist=[];camSharpMax=0;camReadyAt=0;camSeenAt=0;camBoxN=null;camLive={votes:{},value:null,det:false};camBad=0;camScanBusy=false;camLastScan=0;camOpenAt=Date.now();camBusy=false;
+  clearInterval(camTimer);camTimer=setInterval(camCheck,200);
 }
-function camStatus(t){$('cam-status').textContent=t}
+function camStatus(t){const el=$('cam-status');if(el.textContent!==t)el.textContent=t}
 async function camFocus(point){const t=camStream&&camStream.getVideoTracks()[0];if(!t||!t.getCapabilities)return;
   try{const c=t.getCapabilities(),adv={};
     if(c.focusMode&&c.focusMode.includes('continuous'))adv.focusMode='continuous';else if(c.focusMode&&c.focusMode.includes('single-shot'))adv.focusMode='single-shot';
@@ -633,12 +669,20 @@ async function camFocus(point){const t=camStream&&camStream.getVideoTracks()[0];
     if(c.whiteBalanceMode&&c.whiteBalanceMode.includes('continuous'))adv.whiteBalanceMode='continuous';
     if(Object.keys(adv).length)await t.applyConstraints({advanced:[adv]});
   }catch(e){}}
-function closeCam(){clearInterval(camTimer);camTimer=null;$('cam').hidden=true;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null}
+function closeCam(){clearInterval(camTimer);camTimer=null;$('cam').hidden=true;camBox(null);if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('cam-video').srcObject=null;camBusy=false}
 function camGuide(){const v=$('cam-video'),vw=v.videoWidth,vh=v.videoHeight,r=v.getBoundingClientRect(),f=$('cam-frame').getBoundingClientRect();
   const s=Math.max(r.width/vw,r.height/vh),ox=(r.width-vw*s)/2,oy=(r.height-vh*s)/2;
   return {x:((f.left-r.left)-ox)/s/vw,y:((f.top-r.top)-oy)/s/vh,w:f.width/s/vw,h:f.height/s/vh,vx:-ox/s/vw,vy:-oy/s/vh,vw:r.width/s/vw,vh:r.height/s/vh}}
 const camCan=document.createElement('canvas');
+/* read the barcode straight from the live picture, zoomed in on the card (runs about once a second) */
+async function camScan(box){camScanBusy=true;camLastScan=Date.now();
+  try{const v=$('cam-video'),det=getDet(),L=Math.max(box[2],box[3]);let t=null;
+    if(det){const r=await det.detect(region(v,box,Math.min(1600,Math.max(L,L*1.5))));t=r[0]&&r[0].rawValue}
+    else if(window.ZXing){t=zxDecode(region(v,box,Math.min(1700,Math.max(1100,L*2))))}
+    if(t&&camLive&&camStream){t=String(t).trim();camLive.votes[t]=(camLive.votes[t]||0)+1;if(det||camLive.votes[t]>=2){camLive.value=t;camLive.det=!!det}}
+  }catch(e){}finally{camScanBusy=false}}
 function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWidth<200||v.readyState<2)return;
+  const now=Date.now();
   // look at everything visible on screen and find the pink card anywhere in it
   const g=camGuide(),vw=v.videoWidth,vh=v.videoHeight;
   const rx=Math.max(0,g.vx*vw),ry=Math.max(0,g.vy*vh),rw=Math.min(vw-rx,g.vw*vw),rh=Math.min(vh-ry,g.vh*vh);
@@ -651,27 +695,44 @@ function camCheck(){const v=$('cam-video');if(camBusy||!v.videoWidth||v.videoWid
       if(x>0&&m[j-1]&&!lab[j-1]){lab[j-1]=id;st[sp++]=j-1}if(x<W-1&&m[j+1]&&!lab[j+1]){lab[j+1]=id;st[sp++]=j+1}
       if(y>0&&m[j-W]&&!lab[j-W]){lab[j-W]=id;st[sp++]=j-W}if(y<H-1&&m[j+W]&&!lab[j+W]){lab[j+W]=id;st[sp++]=j+W}}
     if(!best||cnt>best.cnt)best={cnt,x0,x1,y0,y1,id}}
+  const fr=$('cam-frame'),live=camLive&&camLive.value;
+  const no=t=>{
+    // one odd frame (a hand briefly blending into the card, a glare) should not start the countdown over
+    if(camReadyAt&&++camBad<4)return;
+    fr.classList.remove('ready');camHist=[];camReadyAt=0;camStatus(live?'Barcode read ✓ '+t:t);
+    // card in view for a while but the picture is not being taken: offer the manual button
+    if(camSeenAt&&now-camSeenAt>7000)camStatus(t+'. Or tap the white button');};
+  if(!best||best.cnt<N*0.03){camBox(null);camSeenAt=0;camBoxN=null;return no('Point the camera at the pink card')}
+  if(!camSeenAt)camSeenAt=now;
+  camBox(best,g,W,H);
+  // where the card is in the full camera picture (0..1), for the barcode scan and the photo
+  const pad=0.06*(best.x1-best.x0+best.y1-best.y0)/2;
+  camBoxN=[(rx+(best.x0-pad)/W*rw)/vw,(ry+(best.y0-pad)/H*rh)/vh,((best.x1-best.x0+1+2*pad)/W*rw)/vw,((best.y1-best.y0+1+2*pad)/H*rh)/vh];
+  if(!live&&!camScanBusy&&now-camLastScan>(getDet()?350:800))camScan(clampBox(v,[camBoxN[0]*vw,camBoxN[1]*vh,camBoxN[2]*vw,camBoxN[3]*vh])||[0,0,vw,vh]);
   // sharpness over the card area
   let sharp=0,sn=0;
-  if(best)for(let y=Math.max(1,best.y0);y<=best.y1;y++)for(let x=Math.max(1,best.x0);x<=best.x1;x++){const i=(y*W+x)*4,j=i-4,k=i-W*4;
+  for(let y=Math.max(1,best.y0);y<=best.y1;y++)for(let x=Math.max(1,best.x0);x<=best.x1;x++){const i=(y*W+x)*4,j=i-4,k=i-W*4;
     const l=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2],lx=0.3*d[j]+0.59*d[j+1]+0.11*d[j+2],ly=0.3*d[k]+0.59*d[k+1]+0.11*d[k+2];sharp+=Math.abs(l-lx)+Math.abs(l-ly);sn++}
-  sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.995,sharp);
-  const fr=$('cam-frame'),no=t=>{fr.classList.remove('ready');camHist=[];camBox(null);camStatus(t)};
-  if(!best||best.cnt<N*0.03)return no('Point the camera at the pink card');
-  camBox(best,g,W,H);
+  sharp=sharp/Math.max(1,sn);camSharpMax=Math.max(camSharpMax*0.99,sharp);
   const bw=best.x1-best.x0+1,bh=best.y1-best.y0+1;
   const edge=best.x0<=1||best.y0<=1||best.x1>=W-2||best.y1>=H-2;
   if(edge)return no('Move back so the whole card shows');
   const fw=g.w/g.vw*W; // outline width in this grid
-  if(Math.max(bw,bh)<fw*0.6)return no('Move closer to the card');
-  if(Math.max(bw,bh)<fw*0.85)return no('A little closer');
-  if(best.cnt<bw*bh*0.45)return no('Hold the card flat');
-  const box=[best.x0,best.y0,best.x1,best.y1];camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
-  fr.classList.add('ready');
-  if(camHist.length<4){camStatus('Hold steady…');return}
-  const a=camHist[0].box,moved=Math.max(...box.map((v2,i)=>Math.abs(v2-a[i])));
-  if(moved>W*0.03){camHist=camHist.slice(-1);camStatus('Hold steady…');return}
-  if(sharp<camSharpMax*0.8||sharp<6){camStatus('Focusing…');if(camHist.length===4)camFocus({x:(rx+(best.x0+best.x1)/2/W*rw)/vw,y:(ry+(best.y0+best.y1)/2/H*rh)/vh});return}
+  const big=Math.max(bw,bh);
+  if(big<fw*0.45)return no('Move closer to the card');
+  if(big<fw*0.66)return no('A little closer');
+  if(best.cnt<bw*bh*0.4)return no('Hold the card flat');
+  const box=[best.x0,best.y0,best.x1,best.y1];
+  const prev=camHist.length?camHist[camHist.length-1].box:box,moved=Math.max(...box.map((v2,i)=>Math.abs(v2-prev[i])));
+  if(moved>W*0.05)camHist=[];
+  camHist.push({box,sharp});if(camHist.length>6)camHist.shift();
+  camBad=0;fr.classList.add('ready');if(!camReadyAt)camReadyAt=now;
+  const tag=live?'Barcode read ✓ ':'';
+  if(camHist.length<3){camStatus(tag+'Hold steady…');return}
+  const waited=now-camReadyAt;
+  if(sharp<camSharpMax*0.75&&waited<1500){camStatus(tag+'Focusing…');if(camHist.length===3)camFocus({x:camBoxN[0]+camBoxN[2]/2,y:camBoxN[1]+camBoxN[3]/2});return}
+  // give the live barcode scan a moment before taking the picture
+  if(!live&&waited<2200){camStatus('Reading barcode… hold steady');return}
   camCapture(true);
 }
 // green box around the card the camera found
@@ -679,27 +740,39 @@ function camBox(b,g,W,H){const el=$('cam-box');if(!el)return;if(!b){el.hidden=tr
   const v=$('cam-video'),r=v.getBoundingClientRect(),c=$('cam').getBoundingClientRect();
   el.style.left=(r.left-c.left+b.x0/W*r.width)+'px';el.style.top=(r.top-c.top+b.y0/H*r.height)+'px';
   el.style.width=((b.x1-b.x0+1)/W*r.width)+'px';el.style.height=((b.y1-b.y0+1)/H*r.height)+'px';el.hidden=false}
-function frameSharpness(c){const W=360,H=Math.round(W*c.height/c.width),t=document.createElement('canvas');t.width=W;t.height=H;const g=t.getContext('2d');g.drawImage(c,0,0,W,H);
+const shCan=document.createElement('canvas');
+function frameSharpness(src){const [sw,sh]=srcSize(src);const W=360,H=Math.max(1,Math.round(W*sh/sw)),t=shCan;t.width=W;t.height=H;const g=t.getContext('2d',{willReadFrequently:true});g.drawImage(src,0,0,W,H);
   const d=g.getImageData(Math.round(W*0.15),Math.round(H*0.2),Math.round(W*0.7),Math.round(H*0.6)).data,w=Math.round(W*0.7);let s=0,n=0;
   for(let i=w*4+4;i<d.length;i+=4){const l=d[i]+d[i+1]+d[i+2],lx=d[i-4]+d[i-3]+d[i-2],ly=d[i-w*4]+d[i-w*4+1]+d[i-w*4+2];s+=(l-lx)*(l-lx)+(l-ly)*(l-ly);n++}return s/Math.max(1,n)}
-function grabFrame(v){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
-async function camCapture(auto){const v=$('cam-video');if(camBusy)return;camBox(null);if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
-  camBusy=true;clearInterval(camTimer);const guide=camGuide();camStatus('Focusing and taking picture…');
+function grabFrame(v,c){c=c||document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
+const toBlobP=(c,q)=>new Promise(r=>c.toBlob(r,'image/jpeg',q||0.95));
+async function camCapture(auto){const v=$('cam-video');if(camBusy)return;if(!v.videoWidth||v.videoWidth<200){toast('Camera is still starting. Try again in a second.');return}
+  camBusy=true;clearInterval(camTimer);camBox(null);const guide=camGuide(),boxN=camBoxN,live=camLive&&camLive.value?camLive:null;
+  // a barcode seen only once in the live picture still helps if the photo can't be read
+  let liveBC=live?live.value:null,liveUnsure=false;if(!liveBC&&camLive){const k=Object.keys(camLive.votes);if(k.length){liveBC=k.sort((a,b)=>camLive.votes[b]-camLive.votes[a])[0];liveUnsure=true}}
+  camStatus('Taking picture…');
   // freeze the preview right away
-  let first=grabFrame(v);const fz=$('cam-freeze');fz.src=first.toDataURL('image/jpeg',0.7);fz.hidden=false;$('cam-frame').className='cam-frame got';
-  let blob=null;
+  let bestC=grabFrame(v);const fz=$('cam-freeze');fz.src=bestC.toDataURL('image/jpeg',0.7);fz.hidden=false;$('cam-frame').className='cam-frame got';
+  let blob=null,sameView=true;
   // Android: full-resolution still with the camera's own autofocus
   const track=camStream&&camStream.getVideoTracks()[0];
-  if(track&&'ImageCapture' in window){try{const ic=new ImageCapture(track);blob=await Promise.race([ic.takePhoto(),new Promise((_,rej)=>setTimeout(()=>rej(),3500))])}catch(e){blob=null}}
+  if(track&&'ImageCapture' in window){try{const ic=new ImageCapture(track);blob=await Promise.race([ic.takePhoto(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('slow')),3500))]);
+    if(blob){const im=await loadImage(blob);const [pw,ph]=srcSize(im);
+      if(pw<v.videoWidth*0.9&&ph<v.videoHeight*0.9)blob=null; // smaller than the video: not worth it
+      else{const pr=pw/ph,vr=v.videoWidth/v.videoHeight;
+        if((pr>1)!==(vr>1)){const c=region(im,null,Math.max(pw,ph),true);blob=await toBlobP(c);c.width=0} // photo came out sideways
+        sameView=Math.abs(Math.max(pr,1/pr)-Math.max(vr,1/vr))<0.03}
+      URL.revokeObjectURL(im.src)}}catch(e){blob=null}}
   // otherwise keep the sharpest of several video frames
-  if(!blob){let best=first,bs=frameSharpness(first);for(let i=0;i<6;i++){await new Promise(r=>setTimeout(r,110));if(!v.videoWidth)break;const c=grabFrame(v),sc=frameSharpness(c);if(sc>bs){bs=sc;best=c}}
-    blob=await new Promise(res=>best.toBlob(res,'image/jpeg',0.95))}
-  let file=blob?new File([blob],'photo.jpg',{type:blob.type||'image/jpeg'}):null,g2=guide;
+  if(!blob){let bs=frameSharpness(bestC),spare=null;for(let i=0;i<5;i++){await new Promise(r=>setTimeout(r,110));if(!v.videoWidth)break;const sc=frameSharpness(v);if(sc>bs){bs=sc;spare=grabFrame(v,spare);[bestC,spare]=[spare,bestC]}}
+    if(spare)spare.width=0;blob=await toBlobP(bestC)}
+  bestC.width=0;
+  const origFile=blob?new File([blob],'photo.jpg',{type:blob.type||'image/jpeg'}):null;let file=origFile,g2=guide,warped=false;
   // pull the card into the outline: straighten and size it to fit exactly, and show it there
-  if(file){try{const im=await loadImage(file);const wc=warpCard(im);if(wc){const fb=await new Promise(r=>wc.toBlob(r,'image/jpeg',0.95));if(fb){file=new File([fb],'card.jpg',{type:'image/jpeg'});g2=null;const fit=$('cam-fit');fit.src=URL.createObjectURL(fb);fit.hidden=false;$('cam-frame').classList.add('fitted')}}}catch(e){}}
-  camStatus(auto?'Got it! Card captured':'Picture taken');
-  await new Promise(r=>setTimeout(r,900));closeCam();$('cam-fit').hidden=true;
-  if(file)handlePhoto(file,g2)}
+  if(file){try{const im=await loadImage(file);const wc=warpCard(im);URL.revokeObjectURL(im.src);if(wc){const fb=await toBlobP(wc);wc.width=0;if(fb){file=new File([fb],'card.jpg',{type:'image/jpeg'});g2=null;warped=true;const fit=$('cam-fit');fit.src=URL.createObjectURL(fb);fit.hidden=false;$('cam-frame').classList.add('fitted')}}}catch(e){}}
+  camStatus(liveBC&&!liveUnsure?'Got it! Card and barcode captured':auto?'Got it! Card captured':'Picture taken');
+  await new Promise(r=>setTimeout(r,800));closeCam();$('cam-fit').hidden=true;
+  if(file)handlePhoto(file,g2,{warped,orig:origFile,box:sameView?boxN:null,liveBC,liveUnsure})}
 $('cam-cancel').onclick=closeCam;
 $('cam-shot').onclick=()=>camCapture(false);
 $('cam-video').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();camFocus({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height})});
@@ -747,6 +820,6 @@ renderList();renderF();renderPreview();
 try{if(localStorage.getItem('rwcard.role')==='forester')setRole('forester')}catch(e){}
 </script>
 
-<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>
+<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}))}</script>
 </body>
 </html>

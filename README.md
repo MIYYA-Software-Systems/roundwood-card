@@ -14,8 +14,8 @@ A phone web app that replaces the pink plastic Roundwood Purchase card.
 - Risk to test early: many red laser scanners can't read barcodes off phone screens.
 
 ## Website
-Live test version: https://melvinr2026.github.io/roundwood-card/
+Live test version: https://miyya-software-systems.github.io/roundwood-card/
 
-This repo is the standalone website version (installable, works offline). The company name is left off the card until approved. Reading printed card details from a photo is not available here yet (needs a server); the barcode is read on the phone.
+This repo is the standalone website version (installable, works offline). The company name is left off the card until approved. Everything runs on the phone: the barcode is read live from the camera (built-in reader on Android, ZXing in vendor/zxing elsewhere) and the printed details are read with Tesseract.js (vendor/tesseract). index.html is built from the app source with tools/build_website.py; bump CACHE in sw.js and the version in the footer with each release.
 
 © 2026 MIYYA Software Systems
